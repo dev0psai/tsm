@@ -1,0 +1,23 @@
+# Dependabot: alerts and security-update PRs between releases (the release gate only checks at
+# release time). Weekly version PRs for npm, the native CLI's Rust crates and the workflow actions.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      deps:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /native
+    schedule:
+      interval: weekly
+    groups:
+      crates:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

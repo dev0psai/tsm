@@ -1,0 +1,339 @@
+name: release
+
+# Same cycle as tim-agent: bump package.json "version", commit, push a tag
+# vX.Y.Z. This publishes a GitHub Release (npm tarball + .sha256 + Windows installer)
+# and updates the public tap dev0psai/homebrew-tsm, which is how hosts install it:
+#   macOS:   brew install dev0psai/tsm/tsm
+#   Windows: winget install tsm (or tsm-X.Y.Z-setup.exe from the tap)
+# and update it: tsm update (menu → update tsm).
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)release, e.g. v0.2.0"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  # Runners: the repo's own (variable SELF_HOSTED=true) or GitHub's. Releases run on tags and
+  # manual dispatch only, i.e. by maintainers, never on code from a fork.
+  verify:
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","ci"]') || 'ubuntu-latest' }}
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - name: tag matches package.json
+        id: v
+        run: |
+          set -euo pipefail
+          pkg=$(node -p "require('./package.json').version")
+          [ "v$pkg" = "$TAG" ] || { echo "::error::tag $TAG != package.json v$pkg"; exit 1; }
+          echo "version=$pkg" >> "$GITHUB_OUTPUT"
+      - name: gitleaks (full history)
+        run: |
+          V=8.30.1
+          curl -sL https://github.com/gitleaks/gitleaks/releases/download/v$V/gitleaks_${V}_linux_x64.tar.gz | tar xz gitleaks
+          ./gitleaks git -c .gitleaks.toml --no-banner --redact --exit-code 1 .
+
+  test:
+    needs: verify
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","ci"]') || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # zsh: the completion test parses the zsh script (bash is there already).
+      - run: command -v zsh >/dev/null || sudo apt-get install -y -qq zsh >/dev/null
+      - run: npm ci --no-audit --no-fund
+      - run: for f in src/*.mjs bin/*.mjs; do node --check "$f"; done
+      - run: npm test
+      - run: npm run smoke
+
+  # Windows (beta): ConPTY panes on a named pipe; the smoke test is the
+  # one run by hand on a Windows machine (start, pane, keys, screen, restart, stop).
+  windows:
+    needs: verify
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","windows","ci"]') || 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # Windows PowerShell 5 on the self-hosted runner: no `&&`.
+      - run: node --version
+      - run: node bin/tsm.mjs --version
+      - run: node test/windows-smoke.mjs
+
+  native-linux:
+    needs: verify
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","ci"]') || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: |
+          set -euo pipefail
+          cargo build --release --manifest-path native/Cargo.toml
+          mkdir -p dist
+          cp native/target/release/tsm dist/tsm-linux-x64
+      # macOS binaries, cross-built here with zig as the linker: the CLI links only libSystem,
+      # so no Apple SDK is needed. brew installs them as they are (no Rust on the Mac).
+      - name: macOS (cargo-zigbuild)
+        run: |
+          set -euo pipefail
+          Z=0.13.0
+          if [ ! -x "$RUNNER_TEMP/zig/zig" ]; then mkdir -p "$RUNNER_TEMP/zig"; curl -sSL "https://ziglang.org/download/$Z/zig-linux-x86_64-$Z.tar.xz" | tar -xJ -C "$RUNNER_TEMP/zig" --strip-components=1; fi
+          export PATH="$RUNNER_TEMP/zig:$PATH"
+          command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild --version 0.19.8
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo zigbuild --release --target "$t" --manifest-path native/Cargo.toml
+          done
+          cp native/target/aarch64-apple-darwin/release/tsm dist/tsm-darwin-arm64
+          cp native/target/x86_64-apple-darwin/release/tsm dist/tsm-darwin-x64
+          file dist/* 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-linux
+          path: dist/
+
+  # The Windows installer (NSIS, same layout as tim-agent's), built from this release's
+  # tarball and checked: silent install + tsm --version + silent uninstall, on a scratch
+  # PATH variable longer than NSIS's 1024-char strings (never the runner's real PATH).
+  installer:
+    needs: [verify, test]
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","windows","ci"]') || 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: pack the tarball
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          npm ci --no-audit --no-fund --ignore-scripts; if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+          node scripts/shrinkwrap.mjs; if ($LASTEXITCODE -ne 0) { throw "shrinkwrap failed" }
+          npm pack --silent; if ($LASTEXITCODE -ne 0) { throw "npm pack failed" }
+          node scripts/shrinkwrap.mjs --remove
+          if (-not (Test-Path "tsm-${{ needs.verify.outputs.version }}.tgz")) { throw "tarball missing" }
+      - name: NSIS
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $mk = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $mk)) { winget install --id NSIS.NSIS --silent --accept-package-agreements --accept-source-agreements --disable-interactivity }
+          if (-not (Test-Path $mk)) { throw "NSIS not installed: $mk missing" }
+          & $mk /NOCD /DVERSION=${{ needs.verify.outputs.version }} /DTGZ=tsm-${{ needs.verify.outputs.version }}.tgz packaging\tsm.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
+          if (-not (Test-Path "tsm-${{ needs.verify.outputs.version }}-setup.exe")) { throw "setup.exe missing" }
+      - name: install, run, uninstall
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $v = "${{ needs.verify.outputs.version }}"
+          $dir = Join-Path $env:TEMP "tsm-inst-check-$env:GITHUB_RUN_ID"
+          $long = ((1..60) | ForEach-Object { "C:\scratch\entry$_" }) -join ";"
+          [Environment]::SetEnvironmentVariable("TsmTestPath", $long, "User")
+          try {
+            $p = Start-Process -FilePath ".\tsm-$v-setup.exe" -ArgumentList "/S", "/NOAPP", "/PATHVAR=TsmTestPath", "/D=$dir" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
+            $after = [Environment]::GetEnvironmentVariable("TsmTestPath", "User")
+            if ($after -ne "$long;$dir") { throw "PATH after install is wrong: $($after.Length) chars" }
+            $out = & "$dir\tsm.cmd" --version
+            if ("$out" -notmatch [regex]::Escape("tsm $v")) { throw "installed tsm says: $out" }
+            Write-Host "installed: $out"
+            # Dependencies are the shrinkwrap's (npm ci), not a fresh resolution of version ranges.
+            # node, not ConvertFrom-Json: PowerShell 5 rejects the lockfile's "" key (the root package).
+            $pkgDir = "$dir\node_modules\tsm"
+            if (-not (Test-Path "$pkgDir\npm-shrinkwrap.json")) { throw "installed package has no npm-shrinkwrap.json" }
+            $want = & node -p "require(process.argv[1]).packages['node_modules/node-pty'].version" "$pkgDir\npm-shrinkwrap.json"
+            $got = & node -p "require(process.argv[1]).version" "$pkgDir\node_modules\node-pty\package.json"
+            if ($got -ne $want) { throw "node-pty is $got, shrinkwrap pins $want" }
+            # node-pty works without its install scripts (prebuilt binaries): a real pty round trip.
+            $pty = & node -e "const p=require(process.argv[1]).spawn('cmd.exe',['/c','echo','pty-ok'],{});let o='';p.onData(d=>o+=d);p.onExit(()=>{console.log(o.includes('pty-ok')?'pty-ok':'pty-bad: '+JSON.stringify(o));process.exit(0)});setTimeout(()=>{console.log('pty-timeout');process.exit(1)},15000)" "$pkgDir\node_modules\node-pty"
+            if ("$pty" -notmatch "pty-ok") { throw "node-pty in the installed package: $pty" }
+            Write-Host "dependencies pinned (node-pty $got), pty works"
+            $u = Start-Process -FilePath "$dir\uninstall.exe" -ArgumentList "/S", "/PATHVAR=TsmTestPath" -Wait -PassThru
+            if ($u.ExitCode -ne 0) { throw "uninstaller exit $($u.ExitCode)" }
+            Start-Sleep -Seconds 3 # the uninstaller copies itself to %TEMP% and runs from there
+            $after = [Environment]::GetEnvironmentVariable("TsmTestPath", "User")
+            if ($after -ne $long) { throw "PATH after uninstall is wrong: $($after.Length) chars (want $($long.Length))" }
+            if (Test-Path "$dir\node_modules") { throw "uninstall left $dir\node_modules" }
+            Write-Host "PATH kept whole through install and uninstall"
+          } finally { [Environment]::SetEnvironmentVariable("TsmTestPath", $null, "User") }
+          (Get-FileHash ".\tsm-$v-setup.exe" -Algorithm SHA256).Hash.ToLower() + "  tsm-$v-setup.exe" | Set-Content -NoNewline -Encoding ascii ".\tsm-$v-setup.exe.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: |
+            tsm-${{ needs.verify.outputs.version }}-setup.exe
+            tsm-${{ needs.verify.outputs.version }}-setup.exe.sha256
+
+  publish:
+    needs: [verify, test, windows, native-linux, installer]
+    runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","ci"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: pack
+        run: |
+          set -euo pipefail
+          mkdir -p native/bin
+          cp artifacts/native-linux/tsm-linux-x64 artifacts/native-linux/tsm-darwin-arm64 artifacts/native-linux/tsm-darwin-x64 native/bin/
+          chmod +x native/bin/*
+          npm run --silent pack:release
+          f=tsm-${{ needs.verify.outputs.version }}.tgz
+          test -f "$f"
+          # The tarball must install and run on its own, the way tsm update installs it: no
+          # dependency install scripts, npm ci in the package (pinned), tsm's own postinstall.
+          npm i -g "./$f" --no-audit --no-fund --ignore-scripts
+          g="$(npm root -g)/tsm"
+          (cd "$g" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm rebuild node-pty --no-audit --no-fund && node scripts/postinstall.mjs)
+          # node-pty loads and runs (on Linux its install script compiled it)
+          node -e "const p=require('$g/node_modules/node-pty').spawn('/bin/echo',['pty-ok'],{});let o='';p.onData(d=>o+=d);p.onExit(()=>{if(!o.includes('pty-ok')){console.error('pty output: '+JSON.stringify(o));process.exit(1)}console.log('pty ok')})"
+          want=$(node -p "require('$g/npm-shrinkwrap.json').packages['node_modules/node-pty'].version")
+          got=$(node -p "require('$g/node_modules/node-pty/package.json').version")
+          [ "$want" = "$got" ] || { echo "::error::node-pty $got, shrinkwrap pins $want"; exit 1; }
+          tsm --version | grep -q "^tsm ${{ needs.verify.outputs.version }}"
+          sha256sum "$f" > "$f.sha256"
+      - name: security check of the tarball (it is public through the dev0psai/homebrew-tsm tap)
+        env:
+          PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
+        run: |
+          set -euo pipefail
+          f=tsm-${{ needs.verify.outputs.version }}.tgz
+          d="$RUNNER_TEMP/pkgcheck"
+          rm -rf "$d" && mkdir -p "$d" && tar -xzf "$f" -C "$d"
+          # 1. what ships: expected files only, no unexpected install scripts, no private strings,
+          #    no home paths in the native binaries
+          node scripts/check-package.mjs "$d"
+          # 2. secret patterns (gitleaks defaults + .gitleaks.toml) in the unpacked package
+          V=8.30.1
+          curl -sSfL -o "$RUNNER_TEMP/gl.tgz" https://github.com/gitleaks/gitleaks/releases/download/v$V/gitleaks_${V}_linux_x64.tar.gz
+          curl -sSfL -o "$RUNNER_TEMP/gl.sums" https://github.com/gitleaks/gitleaks/releases/download/v$V/gitleaks_${V}_checksums.txt
+          (cd "$RUNNER_TEMP" && grep " gitleaks_${V}_linux_x64.tar.gz\$" gl.sums | sed "s# gitleaks_${V}_linux_x64.tar.gz\$# gl.tgz#" | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/gl.tgz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir -c .gitleaks.toml --no-banner --redact --exit-code 1 "$d/package"
+          # 3. the dependency tree users get is pinned: the tarball must carry npm-shrinkwrap.json
+          test -f "$d/package/npm-shrinkwrap.json" || { echo "::error::tarball has no npm-shrinkwrap.json"; exit 1; }
+          # 4 + 5. on the tree users get: the package the pack step installed from the tarball and
+          # pinned with npm ci (this checkout has no node_modules in this job: audit signatures
+          # failed here with "found no dependencies to audit", v0.5.53).
+          g="$(npm root -g)/tsm"
+          test -d "$g/node_modules/node-pty" || { echo "::error::installed package missing at $g"; exit 1; }
+          # 4. known vulnerabilities in what users install (runtime dependencies)
+          (cd "$g" && npm audit --omit=dev --audit-level=high)
+          # 5. every dependency came from the registry with a valid signature (and attestation where published)
+          (cd "$g" && npm audit signatures)
+          # 6. OSV database (wider than npm's: also malicious-package reports): the shipped shrinkwrap
+          #    and the Rust lockfile of the native CLI (its binaries ship in the tarball)
+          OV=2.8.1
+          curl -sSfL -o "$RUNNER_TEMP/osv-scanner" https://github.com/google/osv-scanner/releases/download/v$OV/osv-scanner_linux_amd64
+          curl -sSfL -o "$RUNNER_TEMP/osv.sums" https://github.com/google/osv-scanner/releases/download/v$OV/osv-scanner_SHA256SUMS
+          (cd "$RUNNER_TEMP" && grep " osv-scanner_linux_amd64\$" osv.sums | sed "s# osv-scanner_linux_amd64\$# osv-scanner#" | sha256sum -c -)
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          "$RUNNER_TEMP/osv-scanner" scan source --lockfile "$d/package/npm-shrinkwrap.json" --lockfile native/Cargo.lock
+      - name: release notes
+        run: |
+          set -euo pipefail
+          prev=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+          {
+            echo "## tsm $TAG"
+            echo
+            if [ -n "$prev" ]; then echo "Changes since $prev:"; git log --no-merges --format='- %s' "$prev..$TAG"; else echo "First release."; git log --no-merges --format='- %s' "$TAG" | head -60; fi
+            echo
+            echo "Install / update:"
+            echo '```'
+            echo "brew install dev0psai/tsm/tsm    # macOS"
+            echo "winget install tsm            # Windows (or tsm-${{ needs.verify.outputs.version }}-setup.exe)"
+            echo "tsm update                     # on a host that has tsm (or menu → update tsm)"
+            echo '```'
+          } > notes.md
+      - name: create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          f=tsm-${{ needs.verify.outputs.version }}.tgz
+          setup=tsm-${{ needs.verify.outputs.version }}-setup.exe
+          cp "artifacts/windows-installer/$setup" "artifacts/windows-installer/$setup.sha256" .
+          files="$f $f.sha256 $setup $setup.sha256"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $files --clobber
+          else
+            pre=""; case "$TAG" in v0.*) pre="--prerelease";; esac
+            gh release create "$TAG" $files --title "tsm $TAG" --notes-file notes.md $pre
+          fi
+      # The public tap: brew installs from it (the source repo is private), and Windows
+      # updates and winget take the installer from it. Deploy key: write access to the tap only.
+      - name: brew tap + Windows installer -> dev0psai/homebrew-tsm
+        env:
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAP_DEPLOY_KEY:-}" ]; then echo "::warning::TAP_DEPLOY_KEY not set; tap not updated"; exit 0; fi
+          v=${{ needs.verify.outputs.version }}
+          f=tsm-$v.tgz; setup=tsm-$v-setup.exe
+          key="$RUNNER_TEMP/tap_key"; printf '%s\n' "$TAP_DEPLOY_KEY" > "$key"; chmod 600 "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          tap="$RUNNER_TEMP/tap"; rm -rf "$tap"
+          git clone -q git@github.com:dev0psai/homebrew-tsm.git "$tap"
+          mkdir -p "$tap/windows"
+          # sha256 files name the file alone (brew, Get-FileHash and sha256sum -c all read that).
+          cp "$f" "$tap/"; sha=$(cut -d' ' -f1 "$f.sha256"); echo "$sha  $f" > "$tap/$f.sha256"
+          cp "$setup" "$setup.sha256" "$tap/windows/"
+          sed -i -E \
+            -e "s#^  url \".*\"#  url \"https://raw.githubusercontent.com/dev0psai/homebrew-tsm/main/$f\"#" \
+            -e "s#^  sha256 \".*\"#  sha256 \"$sha\"#" \
+            "$tap/Formula/tsm.rb"
+          grep -q "main/$f\"" "$tap/Formula/tsm.rb"
+          grep -q "sha256 \"$sha\"" "$tap/Formula/tsm.rb"
+          # Keep the last 3 of each: older ones only bloat the tap.
+          (cd "$tap" && ls tsm-*.tgz | sort -V | head -n -3 | while read -r old; do git rm -q "$old" "$old.sha256"; done)
+          (cd "$tap/windows" && ls tsm-*-setup.exe | sort -V | head -n -3 | while read -r old; do git rm -q "$old" "$old.sha256"; done)
+          cd "$tap"
+          git add -A
+          if git diff --cached --quiet; then echo "tap already at $v"; git tag -f "v$v" && git push -q -f origin "v$v"; rm -f "$key"; exit 0; fi
+          git -c user.name="tsm release" -c user.email="actions@github.com" commit -qm "tsm $v"
+          git push -q origin HEAD:main
+          # The tag makes the tap's own workflow publish a GitHub Release with the installer:
+          # a download URL that stays (winget points at it; main keeps only the last 3).
+          git tag -f "v$v" && git push -q -f origin "v$v"
+          rm -f "$key"
+          echo "tap updated to $v"

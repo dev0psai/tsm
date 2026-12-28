@@ -1,0 +1,50 @@
+{
+  "name": "tsm",
+  "version": "0.5.55",
+  "description": "Session manager for tim-agent / pi: persistent agent panes, live status, session search",
+  "license": "MIT",
+  "homepage": "https://github.com/dev0psai/tsm",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dev0psai/tsm.git"
+  },
+  "author": "Tim Bikbaev",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "tsm": "bin/tsm.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "integrations",
+    "skills",
+    "native/tsm-input.swift",
+    "native/bin",
+    "README.md",
+    "docs",
+    "scripts/postinstall.mjs",
+    "scripts/windows-app.ps1",
+    "native/Cargo.toml",
+    "native/Cargo.lock",
+    "native/src",
+    "npm-shrinkwrap.json"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "postinstall": "node scripts/postinstall.mjs",
+    "build:native": "swiftc -O -o native/tsm-input native/tsm-input.swift",
+    "smoke": "node bin/tsm.mjs --version && node bin/tsm.mjs --help >/dev/null && node bin/tsm.mjs --skill >/dev/null",
+    "check": "node scripts/check.mjs",
+    "pack:release": "node scripts/shrinkwrap.mjs && npm pack --silent; node scripts/shrinkwrap.mjs --remove"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@xterm/addon-serialize": "0.14.0",
+    "@xterm/headless": "6.0.0",
+    "node-pty": "1.1.0",
+    "qrcode-terminal": "0.12.0"
+  }
+}

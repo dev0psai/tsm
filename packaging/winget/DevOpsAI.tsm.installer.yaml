@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+PackageIdentifier: DevOpsAI.tsm
+PackageVersion: 0.5.51
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+- interactive
+- silent
+UpgradeBehavior: install
+InstallerSwitches:
+  InstallLocation: /D=<INSTALLPATH>
+AppsAndFeaturesEntries:
+- DisplayName: tsm
+  Publisher: DevOpsAI
+  DisplayVersion: 0.5.51
+InstallationMetadata:
+  DefaultInstallLocation: '%LOCALAPPDATA%\Programs\tsm'
+Dependencies:
+  PackageDependencies:
+  - PackageIdentifier: OpenJS.NodeJS.LTS
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/dev0psai/homebrew-tsm/releases/download/v0.5.51/tsm-0.5.51-setup.exe
+  InstallerSha256: C5F11375153155B452072FAC1A43F99B52B31F0011FD31CEF486EA08E29A2384
+ManifestType: installer
+ManifestVersion: 1.28.0

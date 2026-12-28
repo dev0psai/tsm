@@ -1,0 +1,116 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Runners: GitHub's (ubuntu-latest / windows-latest / macos-latest) unless the repo variable
+  # SELF_HOSTED is "true" (a private repo with its own runners). Pull requests ALWAYS run on
+  # GitHub's runners, so code from a fork never reaches a self-hosted machine.
+  secret-scan:
+    runs-on: ${{ (vars.SELF_HOSTED == 'true' && github.event_name != 'pull_request') && fromJSON('["self-hosted","linux","ci"]') || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: gitleaks (full history)
+        run: |
+          V=8.30.1
+          curl -sL https://github.com/gitleaks/gitleaks/releases/download/v$V/gitleaks_${V}_linux_x64.tar.gz | tar xz gitleaks
+          ./gitleaks git -c .gitleaks.toml --no-banner --redact --exit-code 1 .
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: what would ship (npm pack) is clean
+        # Same check as the release gate: the tarball is public through the dev0psai/homebrew-tsm tap.
+        env:
+          PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund --ignore-scripts
+          d="$RUNNER_TEMP/pkgcheck"
+          rm -rf "$d" && mkdir -p "$d"
+          npm run --silent pack:release >/dev/null
+          mv "tsm-$(node -p 'require("./package.json").version').tgz" "$d/"
+          tar -xzf "$d"/tsm-*.tgz -C "$d"
+          node scripts/check-package.mjs "$d"
+          ./gitleaks dir -c .gitleaks.toml --no-banner --redact --exit-code 1 "$d/package"
+          test -f "$d/package/npm-shrinkwrap.json"
+          npm audit --omit=dev --audit-level=high
+          npm audit signatures
+
+  build:
+    needs: secret-scan
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    runs-on: ${{ (vars.SELF_HOSTED == 'true' && github.event_name != 'pull_request') && fromJSON('["self-hosted","linux","ci"]') || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      # zsh: the completion test parses the zsh script (bash is there already).
+      - run: command -v zsh >/dev/null || sudo apt-get install -y -qq zsh >/dev/null
+      - run: npm ci --no-audit --no-fund
+      - run: for f in src/*.mjs bin/*.mjs; do node --check "$f"; done
+      - run: npm test
+      - run: npm run smoke
+
+  windows:
+    needs: secret-scan
+    runs-on: ${{ (vars.SELF_HOSTED == 'true' && github.event_name != 'pull_request') && fromJSON('["self-hosted","windows","ci"]') || 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node test/windows-smoke.mjs
+
+  # The native fast CLI (native/, Rust): build it, then run its drift test
+  # (native ls/get/capture must match the Node CLI's output).
+  native:
+    needs: secret-scan
+    runs-on: ${{ (vars.SELF_HOSTED == 'true' && github.event_name != 'pull_request') && fromJSON('["self-hosted","linux","ci"]') || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --manifest-path native/Cargo.toml
+      - run: npm ci --no-audit --no-fund
+      - run: node --test --test-name-pattern 'native CLI' test/basic.test.mjs
+
+  # macOS on GitHub's runner (free for a public repo). With SELF_HOSTED=true (the private repo)
+  # it is skipped outside pull requests: no Mac runner there, the Macs run `npm run check` locally.
+  macos:
+    needs: secret-scan
+    if: vars.SELF_HOSTED != 'true' || github.event_name == 'pull_request'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: for f in src/*.mjs bin/*.mjs; do node --check "$f"; done
+      - run: npm test
+      - run: npm run smoke
