@@ -10,6 +10,7 @@ Every release (tag `vX.Y.Z`, `.github/workflows/release.yml`) publishes:
 
 - Homebrew: `brew install dev0psai/tsm/tsm`. The formula lives in the tap; the release only rewrites its `url` / `sha256`.
 - winget: `DevOpsAI.tsm`, moniker `tsm` (`winget/`). New versions: see `winget/README.md`.
+- CI gate (verify job, `scripts/wait-ci.sh`): the tagged commit's `ci` run on main must pass first. Tagging right after pushing is fine: it waits (up to 90 min, through macOS runner retries) and fails on a real CI failure.
 - Release gate (publish job, before anything is uploaded): `scripts/check-package.mjs` (files, install scripts, private strings from the `PRIVATE_WORDS` secret, home paths in native binaries), gitleaks on the unpacked package, shrinkwrap present, `npm audit` + `npm audit signatures` in the installed pinned package, OSV-Scanner on the shrinkwrap and `native/Cargo.lock`.
 - Secrets: `TAP_DEPLOY_KEY` (SSH deploy key, write access to the tap only), `PRIVATE_WORDS`. Variable `SELF_HOSTED=true` uses the project's own runners (private repo only).
 

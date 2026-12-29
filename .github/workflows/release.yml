@@ -30,6 +30,9 @@ jobs:
   # manual dispatch only, i.e. by maintainers, never on code from a fork.
   verify:
     runs-on: ${{ vars.SELF_HOSTED == 'true' && fromJSON('["self-hosted","linux","ci"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read   # wait-ci.sh reads ci's runs
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
@@ -44,6 +47,13 @@ jobs:
           pkg=$(node -p "require('./package.json').version")
           [ "v$pkg" = "$TAG" ] || { echo "::error::tag $TAG != package.json v$pkg"; exit 1; }
           echo "version=$pkg" >> "$GITHUB_OUTPUT"
+      # Nothing is released from a commit whose CI on main is not green (a tag pushed right
+      # after the commit waits here, through macOS runner retries).
+      - name: ci passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: scripts/wait-ci.sh "$(git rev-parse HEAD)"
       - name: gitleaks (full history)
         run: |
           V=8.30.1
