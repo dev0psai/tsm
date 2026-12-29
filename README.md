@@ -1,6 +1,6 @@
 # tsm
 
-A terminal session manager for coding agents ([tim-agent](https://github.com/dev0psai/homebrew-tim-agent), pi, Claude Code, Codex and others). Agent panes keep running after you detach; a sidebar shows which ones are working, finished or waiting for you; a scriptable CLI and a socket API let agents start, prompt and watch each other. It speaks herdr's socket API, so tools written for herdr work with it.
+A terminal session manager for coding agents ([ta](https://github.com/dev0psai/homebrew-ta), pi, Claude Code, Codex and others). Agent panes keep running after you detach; a sidebar shows which ones are working, finished or waiting for you; a scriptable CLI and a socket API let agents start, prompt and watch each other. It speaks herdr's socket API, so tools written for herdr work with it.
 
 ```
 brew install dev0psai/tsm/tsm      # macOS
@@ -12,8 +12,8 @@ tsm                                # start (or attach)
 
 - **Persistent panes**: detach with `C-\ d`, close the terminal, come back with `tsm`. A restart (`tsm restart`) hands every pane over to the new server: agents keep running mid-turn.
 - **Spaces, tabs and splits**: one space per project, tabs inside it, panes side by side or stacked; all of it survives restarts.
-- **Live agent status**: working / needs you / finished per pane, from the agents' own reports (tim-agent, pi, herdr hooks) or by reading the screen with herdr's detection rules (Claude Code, Codex, Gemini, …). Cards and sounds tell you when an agent in another pane finishes or needs approval.
-- **Session search and resume**: every saved pi / tim-agent session is searchable (`tsm sessions`, `C-\ r`); a stopped server brings agents back on their sessions.
+- **Live agent status**: working / needs you / finished per pane, from the agents' own reports (ta, pi, herdr hooks) or by reading the screen with herdr's detection rules (Claude Code, Codex, Gemini, …). Cards and sounds tell you when an agent in another pane finishes or needs approval.
+- **Session search and resume**: every saved pi / ta session is searchable (`tsm sessions`, `C-\ r`); a stopped server brings agents back on their sessions.
 - **For agents**: `tsm new`, `send`, `wait`, `capture`, `msg` (labelled messages between panes and machines), `events`; `tsm --skill` prints a skill that teaches an agent to use them.
 - **Pictures** in panes (Kitty graphics; Sixel in Windows Terminal), moving with their text.
 - **Other machines** over SSH (`tsm --machine box`), Windows natively (ConPTY), any terminal app.
@@ -48,12 +48,12 @@ Releases: bump `package.json` `version`, tag `vX.Y.Z`; `.github/workflows/releas
 MIT. See [LICENSE](LICENSE).
 
 ## How agents report to tsm
-Each pane gets `HERDR_ENV=1`, `HERDR_SOCKET_PATH=<tsm socket>` and `HERDR_PANE_ID`. tim-agent's `HerdrReporter` and pi's `herdr-agent-state` extension then report to tsm the same way they report to herdr:
+Each pane gets `HERDR_ENV=1`, `HERDR_SOCKET_PATH=<tsm socket>` and `HERDR_PANE_ID`. ta's `HerdrReporter` and pi's `herdr-agent-state` extension then report to tsm the same way they report to herdr:
 `pane.report_agent` (working / blocked / idle), `pane.report_agent_session`, `pane.report_metadata`, `pane.release_agent` and `agent.list`.
 OSC 7501 (status) and OSC 7577 (resume argv, MAC-checked with a per-pane token) are parsed too.
 
 - `done` means the agent finished a turn you haven't looked at yet. It clears when you focus the pane.
-- When the server restarts, agent panes come back through the resume argv they reported (`tim-agent --session <id>`). Ad-hoc commands are not re-run.
+- When the server restarts, agent panes come back through the resume argv they reported (`ta --session <id>`). Ad-hoc commands are not re-run.
 - **When an agent quits** (`/quit`, Ctrl+C twice, a crash), its pane stays and becomes a shell in the same folder, tab and spot in the split, like herdr. Run `ta`, `pi` or anything else there again. Typing `exit` in that shell closes the pane, and when it was the last pane of its workspace, the workspace too (`"closeEmptyWs": false` keeps it). Killing a pane from a menu or `C-\ x` leaves the emptied workspace with its start card. `tsm kill` / `C-\ x` closes a pane at once. `"shellAfterAgent": false` brings back the old behaviour (the pane closes).
 
 ## The `herdr` CLI and API inside tsm
@@ -62,7 +62,7 @@ tsm answers the herdr 0.9.5 socket API (protocol 22) on its own socket, and ever
 
 ## Agent skill: `tsm --skill`
 
-`tsm --skill` prints a skill that tells an agent how to drive tsm (check it is in a pane, list, split and start another agent, prompt, wait, read). `tsm integration install skill` puts it at `~/.agents/skills/tsm/SKILL.md`, which tim-agent and pi read.
+`tsm --skill` prints a skill that tells an agent how to drive tsm (check it is in a pane, list, split and start another agent, prompt, wait, read). `tsm integration install skill` puts it at `~/.agents/skills/tsm/SKILL.md`, which ta and pi read.
 
 ## State safety
 
@@ -93,7 +93,7 @@ How 0.4.0 gets there:
 - **Plugins** (0.5.7): `.mjs` files in `~/.config/tsm/plugins/` get server events (`server.started`, `pane.created`, `pane.closed`, `pane.focused`). A plugin that throws is logged and skipped.
 - **Images in panes** (0.5.7): a pane can send images with the Kitty graphics protocol. `config.images` is `open` (default: marker, `prefix i` opens it), `marker` or `off`.
 - **Pictures move with their text** (0.5.32): a placement is pinned to its line of output, so when the pane scrolls the picture scrolls with it (cropped at the top as it leaves), and in scroll/copy mode it is drawn where its text is shown instead of disappearing. Before, it stayed at its screen row and was sliced or landed on the wrong text (Windows). Panes asking CSI 16 t / 14 t get the attached terminal's real cell size (pi-tui sized pictures for 9x18; Windows Terminal at font 10 is 10x20).
-- **Pictures on Windows** (0.5.19): ConPTY drops Kitty graphics between a pane and tsm, so tim-agent (0.8.35+) wraps them as OSC 7578; tsm stores them as usual and, in Windows Terminal, draws them as Sixel (built-in PNG decoder, 240-colour palette, sized from the terminal's cell size). `TSM_SIXEL=1` uses Sixel in another terminal.
+- **Pictures on Windows** (0.5.19): ConPTY drops Kitty graphics between a pane and tsm, so ta (0.8.35+) wraps them as OSC 7578; tsm stores them as usual and, in Windows Terminal, draws them as Sixel (built-in PNG decoder, 240-colour palette, sized from the terminal's cell size). `TSM_SIXEL=1` uses Sixel in another terminal.
 - **Clicks** (0.5.7): a click on a workspace selects it. Renaming is the menu or `prefix W`, no longer a double-click.
 - **Smaller young generation** for the server process (`--max-semi-space-size=1`): ~25 MB less, no measurable CPU cost. `TSM_NODE_FLAGS` overrides.
 - **First-time session index in a child process** (0.3.2): reading thousands of session files grows the heap to ~300 MB, and a server never gives that back.
@@ -103,14 +103,14 @@ The rest of the gap to herdr is Node itself: an empty Node process is ~25 MB, an
 
 ## Agents that don't report: screen detection
 Claude Code, Codex, Gemini, Cursor, Copilot, Kiro, Qwen and others (22 agents) don't tell tsm what they're doing. tsm reads their screen instead, using **herdr's own detection rules**. These are the manifests herdr keeps current in `~/.local/state/herdr/agent-detection/remote/*.toml`. tsm uses the same regions, gates and priorities as herdr, so both reach the same verdict.
-- A pane is screen-checked when its command is a known agent (`claude`, `codex`, …) and it never reported over the socket or OSC 7501. tim-agent and pi report, so they are never screen-checked.
+- A pane is screen-checked when its command is a known agent (`claude`, `codex`, …) and it never reported over the socket or OSC 7501. ta and pi report, so they are never screen-checked.
 - A working → idle change must hold for 0.7 s (the same as herdr), so spinner flicker doesn't count as finished.
 - `tsm explain <pane>` shows how a pane's state is decided: hook or screen, which rule matched, and every rule's result.
 - Your own rules go in `~/.config/tsm/detect/<agent>.toml` and override herdr's. `"detect": false` in config turns screen detection off.
 
 ## Sidebar details
 - **Git per space**: right of the space name, `fix/login-timeout ↑2 ↓1 ±3`, meaning branch (hidden for main/master), commits to push, commits to pull, changed files. It refreshes every 5 s while attached, with one `git status` per repo (spaces in the same repo share it). When the row is narrow the branch is dropped first. `"git": false` turns it off.
-- **What the agent is doing**: when an agent reports a message while working (tim-agent: `compacting`, the session name; herdr `report_agent` `message`), the agent's second line shows it: `running npm test · 12s`.
+- **What the agent is doing**: when an agent reports a message while working (ta: `compacting`, the session name; herdr `report_agent` `message`), the agent's second line shows it: `running npm test · 12s`.
 - **Hook labels** (herdr `pane.report_metadata`): `state_labels` (per state), `title`, `display_agent`, `tokens`, `ttl_ms`, `seq`. A label for the current state wins, then the title, then the agent's message.
 
 ## Settings: `C-\ ,`
@@ -165,7 +165,7 @@ A hung server (it accepts connections but no longer answers) shows `HUNG` in `ts
 
 ## Agent channel (for the phone app)
 
-tim-agent 0.8.39+ in a tsm pane keeps a structured channel to tsm (`src/agents.mjs`): the same event records as `tim-agent --mode json` (messages, tool calls with their command and output, run start/end), and commands back (`prompt`, `steer`, `follow_up`, `abort`). A command from the channel goes through the same path as typing, so the terminal shows it too. The pane's OSC 7577 token authenticates ta; the channel reconnects by itself after a live restart.
+ta 0.8.39+ in a tsm pane keeps a structured channel to tsm (`src/agents.mjs`): the same event records as `ta --mode json` (messages, tool calls with their command and output, run start/end), and commands back (`prompt`, `steer`, `follow_up`, `abort`). A command from the channel goes through the same path as typing, so the terminal shows it too. The pane's OSC 7577 token authenticates ta; the channel reconnects by itself after a live restart.
 
 - `tsm.agent.list`: panes with a live channel (session id, cwd, model, running).
 - `tsm.agent.command {pane, command}`: forwarded to ta; resolves when ta has accepted it.
@@ -175,9 +175,9 @@ tim-agent 0.8.39+ in a tsm pane keeps a structured channel to tsm (`src/agents.m
 
 With `"relay": "https://ta-relay.<you>.workers.dev"` in config.json, tsm keeps one outgoing WebSocket to the relay (`src/remote.mjs`; a small Cloudflare Worker relay, not part of this repo). `tsm pair [name]` shows a QR code for the ta app; `tsm pair ls` lists phones, `tsm pair rm <id>` revokes one. Each phone has its own 32-byte key, carried only by the QR code: every message is AES-256-GCM sealed, so the relay routes bytes it cannot read. Phone requests: `hello`, `sessions`, `stream` (live events of a pane), `command` (prompt/steer/follow_up/abort), `history` (from the session file), `spaces`, `new` (a new agent pane, `phoneProfile` or `defaultProfile`, optional first prompt). State lives in `~/.tsm/remote.json` (0600). `test/remote-e2e.mjs` drives all of it against a relay (`RELAY=…`).
 
-`test/agent-e2e.mjs` runs a real tim-agent against a fake model in a throwaway tsm and drives all of it, including a live restart.
+`test/agent-e2e.mjs` runs a real ta against a fake model in a throwaway tsm and drives all of it, including a live restart.
 
-## Releases, update and restart (tim-agent's cycle)
+## Releases, update and restart (ta's cycle)
 
 The version is `package.json` `"version"`. A release is a GitHub Release `vX.Y.Z` with `tsm-X.Y.Z.tgz` + `.sha256` and the Windows installer, built and tested by `.github/workflows/release.yml` when a tag is pushed (gitleaks, tests, the release gate, the tarball must install and run), and copied to the public tap. To release: bump the version, commit, `git tag vX.Y.Z && git push --tags`.
 
@@ -202,7 +202,7 @@ tsm runs natively on Windows 10/11 (tested on Windows 11, Node 24, Windows Termi
 
 - Install: `winget install tsm`, or `tsm-X.Y.Z-setup.exe` from the tap (see Install). An older npm install (`npm i -g .\tsm-X.Y.Z.tgz`) still works and updates the old way.
 - App: `powershell -ExecutionPolicy Bypass -File "%APPDATA%\npm\node_modules\tsm\scripts\windows-app.ps1"` adds an icon, a Windows Terminal profile "tsm" (a fragment; settings.json is untouched) and Start menu + desktop shortcuts. Undo: delete the two `tsm.lnk` files, `%LOCALAPPDATA%\tsm\` and `Fragments\tsm`.
-- The server listens on a named pipe (`\\.\pipe\tsm-<hash of the tsm dir>`); agents get it in `HERDR_SOCKET_PATH`, which is how tim-agent reports to tsm there as well.
+- The server listens on a named pipe (`\\.\pipe\tsm-<hash of the tsm dir>`); agents get it in `HERDR_SOCKET_PATH`, which is how ta reports to tsm there as well.
 - The server is started through WMI, so it is not part of the caller's job object: it outlives the window and an `ssh` session that started it. Its console is hidden (0.3.1): closing a stray window used to stop the server and every pane.
 - npm shims (`ta.cmd`, `tim-agent.cmd`) run as `node <script>`; the shell profile is PowerShell (`TSM_SHELL` picks another).
 - **Prefix:** Ctrl+\ and Ctrl+Q by default on Windows (0.5.1): 1Password's global autofill shortcut is Ctrl+\ there, so it never reaches tsm. The status bar shows the active prefix(es) on the right; click it for the key list. `"showPrefix": false` hides it.
@@ -319,7 +319,7 @@ Type a few letters to jump to any open space, tab or pane, like herdr's `prefix+
 
 ## Folders follow `cd`
 tsm knows which folder each pane is in now, not only where it started:
-- It learns this from OSC 7, which zsh/fish with a prompt theme, pi and tim-agent send. For other programs it checks the process's folder every 2 seconds.
+- It learns this from OSC 7, which zsh/fish with a prompt theme, pi and ta send. For other programs it checks the process's folder every 2 seconds.
 - Splits (`C-\ |` / `C-\ -`), new tabs and "new pane in same folder" open in that live folder.
 - A space named after its folder is renamed as its first pane moves. Inside a git repo it takes the repo's name, so `cd src/lib` still shows `myrepo`.
 - A name you typed (`C-\ ,` / `tsm ws rename`) never changes.
@@ -446,7 +446,7 @@ tsm layout [pane] [--json]
 tsm import-herdr --dry-run   # show what would come over; changes nothing
 tsm import-herdr             # create the spaces + agent panes
 ```
-- herdr is only read, never changed. The import copies each workspace's name and its tim-agent and pi agents, each on its own session. `--all` also brings plain shells.
+- herdr is only read, never changed. The import copies each workspace's name and its ta and pi agents, each on its own session. `--all` also brings plain shells.
 - Imported panes are **parked** (◌): no process runs until you open one, so 50+ agents don't start at once.
 - Opening a parked pane checks that herdr doesn't still have that session open. If it does, tsm refuses with "open in herdr pane w6B:p2" instead of running the same session twice. `tsm start <pane> --force` overrides.
 - Running the import again skips sessions that are already in tsm.
@@ -464,13 +464,13 @@ tsm import-herdr             # create the spaces + agent panes
 - Wheel over a pane scrolls back. Apps that ask for the mouse (vim, htop, …) get clicks with corrected coordinates.
 - To select text, hold Shift (Option in iTerm2), or set `"mouse": false`.
 
-## Colours = tim-agent's theme
-- tsm uses tim-agent's current theme (`tim`, `pi`, `dark`, `light`, or a custom `~/.pi/agent/themes/<name>.json`). It reads the colours through the installed tim-agent's own theme code, so they match exactly.
-- **tim-agent → tsm:** change the theme in tim-agent (`/settings` → theme), and every attached tsm repaints within about a second. With `pi`, tsm also follows pi's theme setting.
-- **tsm → tim-agent:** menu → theme…, or `C-\ t`, saves the choice to tim-agent's `~/.config/tim-agent/settings.json`, the same as its `/settings`. tim-agent applies a theme when it starts, so running panes switch on their next start or restart.
+## Colours = ta's theme
+- tsm uses ta's current theme (`tim`, `pi`, `dark`, `light`, or a custom `~/.pi/agent/themes/<name>.json`). It reads the colours through the installed ta's own theme code, so they match exactly.
+- **ta → tsm:** change the theme in ta (`/settings` → theme), and every attached tsm repaints within about a second. With `pi`, tsm also follows pi's theme setting.
+- **tsm → ta:** menu → theme…, or `C-\ t`, saves the choice to ta's `~/.config/ta/settings.json`, the same as its `/settings`. ta applies a theme when it starts, so running panes switch on their next start or restart.
 - The sidebar has no background of its own, so light themes look right.
 - In tsm's config, `"theme": {"accent": "#…"}` overrides single colours. `"colors": "own"` turns the sync off.
-- If `TIM_AGENT_THEME` is set, it wins over the setting (the same rule as in tim-agent). tsm then shows it but won't change it.
+- If `TIM_AGENT_THEME` is set, it wins over the setting (the same rule as in ta). tsm then shows it but won't change it.
 
 ## Config: `~/.config/tsm/config.json`
 Your file is merged over the defaults in `src/common.mjs`. Apply changes with `tsm reload`.
@@ -482,9 +482,9 @@ Your file is merged over the defaults in `src/common.mjs`. Apply changes with `t
   "sidebar": { "width": 34, "position": "right" },
   "defaultProfile": "tim",
   "profiles": {
-    "tim":    { "argv": ["tim-agent"] },
-    "fast":   { "argv": ["tim-agent", "-m", "qwen-auto", "-t", "low"] },
-    "safe":   { "argv": ["tim-agent"], "env": { "TIM_AGENT_CONFIRM": "1" } },
+    "tim":    { "argv": ["ta"] },
+    "fast":   { "argv": ["ta", "-m", "qwen-auto", "-t", "low"] },
+    "safe":   { "argv": ["ta"], "env": { "TIM_AGENT_CONFIRM": "1" } },
     "pi":     { "argv": ["pi"] }
   },
   "hooks": { "blocked": "osascript -e 'display notification \"'\"$TSM_MSG\"'\" with title \"tsm: '\"$TSM_NAME\"'\"'" },
@@ -496,7 +496,7 @@ Hooks run on `blocked`, `done` and `exit`. They get `TSM_PANE`, `TSM_NAME`, `TSM
 
 ## Performance (measured on an M1 Max)
 - Session index: 903 files / 6.4 GB in about 3.1 s cold. After that, about 13 ms, because only changed files are re-read, and only their head and tail windows.
-- Server: about 84 MB RSS with one tim-agent pane, 0% CPU when idle.
+- Server: about 84 MB RSS with one ta pane, 0% CPU when idle.
 - Attached: rendering is capped at `fps` with row diffing. A flood of 200k lines produced about 306 KB of client output.
 - Keystroke echo through server and client: 5 ms median, 19 ms p90.
 

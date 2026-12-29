@@ -6,7 +6,7 @@ description: "Control tsm, the terminal session manager running this agent: list
 
 # tsm
 
-tsm runs agents (tim-agent, pi, claude, codex…) and shells in panes, grouped
+tsm runs agents (ta, pi, claude, codex…) and shells in panes, grouped
 into spaces (one per project) and tabs. It tracks each agent's state:
 `working`, `blocked` (waiting for an answer), `done` (finished, not yet
 seen), `idle`.
@@ -50,7 +50,7 @@ new=$(tsm split "$TSM_PANE" -v -n tests -- npm test)                            
 ```
 
 `tsm split` prints the new pane id. `-P <profile>` picks the agent
-(profiles live in `~/.config/tsm/config.json`; default is tim-agent).
+(profiles live in `~/.config/tsm/config.json`; default is ta).
 `-p` sends the prompt once the agent's editor is ready.
 
 Elsewhere:

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// tsm — session manager for tim-agent (and pi). See README.md.
+// tsm — session manager for ta (and pi). See README.md.
 // Global options are read here, before anything else loads, because they pick
 // the paths every module uses:
 //   --session <name>   a separate tsm: its own server, panes and state in ~/.tsm/sessions/<name>

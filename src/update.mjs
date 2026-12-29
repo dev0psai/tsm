@@ -1,4 +1,4 @@
-// Release check + self-update, tim-agent's cycle (src/update.ts, src/selfupdate.ts):
+// Release check + self-update, ta's cycle (src/update.ts, src/selfupdate.ts):
 //   - a version is package.json "version"; a release is a GitHub Release vX.Y.Z
 //     of bikboy/tsm with tsm-X.Y.Z.tgz + .sha256 (published by
 //     .github/workflows/release.yml when a tag is pushed);

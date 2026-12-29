@@ -4,7 +4,7 @@
 // bitmap is written as one DCS Sixel string.
 //
 // Supported PNGs: 8-bit greyscale, grey+alpha, RGB, RGBA and palette (bit
-// depth 8, plus 1/2/4-bit palette and grey); non-interlaced. tim-agent's
+// depth 8, plus 1/2/4-bit palette and grey); non-interlaced. ta's
 // transcoder (photon) writes 8-bit RGBA, so that path is the one that matters.
 import { inflateSync } from "node:zlib";
 

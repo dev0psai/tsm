@@ -1,5 +1,5 @@
 // tsm server: owns the PTYs. One unix socket, three kinds of peers:
-//  - agents inside panes speaking herdr's JSON-lines API (tim-agent's
+//  - agents inside panes speaking herdr's JSON-lines API (ta's
 //    HerdrReporter, pi's herdr-agent-state extension): pane.report_agent,
 //    pane.report_agent_session, pane.report_metadata, pane.release_agent,
 //    agent.list. Panes get HERDR_ENV=1 + HERDR_SOCKET_PATH + HERDR_PANE_ID,
@@ -33,7 +33,7 @@ import { loadPlugins } from "./plugins.mjs";
 const ADOPT = (() => { const i = process.argv.indexOf("--adopt"); return i > 0 ? process.argv[i + 1] : null; })();
 
 let config = loadConfig();
-// ---------- version / update (tim-agent's release cycle, src/update.mjs) ----------
+// ---------- version / update (ta's release cycle, src/update.mjs) ----------
 // The version is package.json's. A newer GitHub Release of bikboy/tsm =
 // "update available" (checked at start and hourly, cached 1 h per host);
 // clients show it in the menu and the footer. Update = install the release
@@ -317,6 +317,21 @@ function fitPanes() {
     checkPins(p); // reflow moves pictures with their lines
   }
 }
+/** ta (it was called tim-agent until 0.8.75): an agent name in reports, a command in argv. */
+function isTa(name) { return name === "ta" || name === "tim-agent"; }
+/**
+ * The command to start ta with: "ta", or "ta" on a machine whose ta is older than the
+ * rename (0.8.75) and has only that command. Anything else is left as it is.
+ */
+let taCmd = null;
+function taArgv(argv) {
+  if (!argv?.length || !isTa(argv[0])) return argv;
+  if (taCmd == null) {
+    const has = (n) => PLAT.pathDirs().some((d) => PLAT.exeNames(n).some((x) => existsSync(join(d, x))));
+    taCmd = has("ta") ? "ta" : has("tim-agent") ? "tim-agent" : "ta";
+  }
+  return [taCmd, ...argv.slice(1)];
+}
 /** A placement as sent to windows: row = its screen row now, read from its pin (negative once scrolled up). */
 function plOut(x) {
   const { pin, ...rest } = x;
@@ -568,20 +583,22 @@ function createPane({ argv, cwd, name, profile, env = {}, id, resumeArgv, sessio
   id ||= `p${nextId++}`;
   ws = (ws && workspaces.has(ws) ? workspaces.get(ws) : resolveWs({ cwd })).id;
   const prof = config.profiles[profile] || null;
-  argv = argv?.length ? argv : prof?.argv || config.profiles[config.defaultProfile]?.argv || ["tim-agent"];
+  argv = argv?.length ? argv : prof?.argv || config.profiles[config.defaultProfile]?.argv || ["ta"];
+  argv = taArgv(argv);
   argv = argv.flat();
   cwd = cwd && existsSync(cwd) ? cwd : HOME;
   const token = oldToken || randomBytes(16).toString("hex"); // a handed-over pane keeps its token
   const penv = {
     ...process.env, ...(prof?.env || {}), ...env,
     TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "tsm", TERM_PROGRAM_VERSION: TSM_VERSION,
-    // Windows: herdr clients (tim-agent, pi hooks) prepend \\.\pipe\ themselves, so pass the bare pipe name.
+    // Windows: herdr clients (ta, pi hooks) prepend \\.\pipe\ themselves, so pass the bare pipe name.
     HERDR_ENV: "1", HERDR_SOCKET_PATH: PLAT.isPipe(SOCK) ? SOCK.slice("\\\\.\\pipe\\".length) : SOCK, HERDR_PANE_ID: id,
     TSM: SOCK, TSM_PANE: id, OSC7577_TOKEN: token,
-    TIM_AGENT_PROGRAM_STATUS: "1",
-    // tsm draws pictures inline (config.images "inline"): tell tim-agent it
+    // Both prefixes: ta 0.8.75+ reads TA_* (and maps it onto the old names), older ta only TIM_AGENT_*.
+    TA_PROGRAM_STATUS: "1", TIM_AGENT_PROGRAM_STATUS: "1",
+    // tsm draws pictures inline (config.images "inline"): tell ta it
     // may send them (ta 0.8.34+ keeps them off inside tsm unless asked).
-    ...(config.images === "inline" ? { TIM_AGENT_TSM_IMAGES: "1" } : {}),
+    ...(config.images === "inline" ? { TA_TSM_IMAGES: "1", TIM_AGENT_TSM_IMAGES: "1" } : {}),
   };
   // Parent terminal / multiplexer / agent session ids must not leak into panes.
   for (const k of ["TMUX", "TMUX_PANE", "HERDR_WORKSPACE_ID", "REX_BLOCK", "HC_TERMINAL_ID", "ITERM_SESSION_ID", "TERM_SESSION_ID", "KITTY_WINDOW_ID", "WEZTERM_PANE", "GHOSTTY_SURFACE_ID", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID"]) if (!(k in env)) delete penv[k];
@@ -710,7 +727,7 @@ function spawnInto(p, adopted) {
     dropPlacements(p, (x) => x.id !== id);
     p.placements.push(pl);
   };
-  // Windows: ConPTY drops APC, so tim-agent wraps each Kitty APC body as
+  // Windows: ConPTY drops APC, so ta wraps each Kitty APC body as
   // OSC 7578;k;<base64> (OSC passes ConPTY byte for byte). Same handling.
   term.onOsc(7578, (d) => {
     // k;<b64>  or  k@row,col;<b64> (1-based cell where the picture goes)
@@ -1105,7 +1122,7 @@ function onStatusOsc(p, data) {
   if (kv.msg) try { msg = Buffer.from(kv.msg, "base64").toString("utf8"); } catch { }
   if (kv.app) p.agent ||= kv.app;
   const st = kv.state === "error" ? "idle" : kv.state;
-  // A message with a working report says what it is doing (tim-agent: "compacting", a tool, …).
+  // A message with a working report says what it is doing (ta: "compacting", a tool, …).
   const am = st === "working" ? msg : "";
   if (am !== (p.activityMsg || "")) { p.activityMsg = am; broadcastSoon(); }
   if (["working", "blocked", "idle", "done"].includes(st)) setState(p, st === "done" ? (p.state === "working" ? "idle" : "done") : st, st === "blocked" ? msg : "");
@@ -1177,7 +1194,7 @@ let cellSize = { w: 9, h: 18 }; // pixels per cell of the attached terminal (cli
 const agents = makeAgents({ log, findPane: (id) => findPane(id), panes });
 const remote = makeRemote({ log, sock: SOCK, dir: TSM_DIR, config, version: TSM_VERSION });
 /**
- * Turns of a pi/tim-agent session file, read from its tail: {role, text} for
+ * Turns of a pi/ta session file, read from its tail: {role, text} for
  * user/assistant text, {role:"tool", name, args, isError} for tool calls.
  */
 /** What the user typed: without context blocks the agent attaches (recalled memories, system reminders). */
@@ -1221,7 +1238,7 @@ const HERDR_SOCK = () => process.env.TSM_HERDR_SOCKET || config.herdrSocket || (
   ? "\\\\.\\pipe\\" + join(process.env.APPDATA || join(HOME, "AppData", "Roaming"), "herdr", "herdr.sock")
   : join(HOME, ".config", "herdr", "herdr.sock"));
 // Reads herdr's live snapshot over its socket (read-only) and recreates the
-// workspaces here. Agent panes come back on their sessions: tim-agent via
+// workspaces here. Agent panes come back on their sessions: ta via
 // tokens.session, pi via agent_session path. Other panes become shells in
 // their folder (or are skipped with opts.agentsOnly).
 function herdrCall(sock, method, params = {}) {
@@ -1246,7 +1263,7 @@ async function importHerdr(opts = {}) {
   const r = await herdrCall(sock, "session.snapshot");
   const snap = r.snapshot || r;
   const plan = [];
-  const taBin = config.profiles.tim?.argv?.[0] || "tim-agent";
+  const taBin = config.profiles.tim?.argv?.[0] || "ta";
   const piBin = config.profiles.pi?.argv?.[0] || "pi";
   const taken = new Set([...panes.values()].map((p) => p.sessionPath && realp(p.sessionPath)).filter(Boolean));
   const takenIds = new Set([...panes.values()].map((p) => p.sessionId).filter(Boolean));
@@ -1256,7 +1273,7 @@ async function importHerdr(opts = {}) {
     for (const p of hp) {
       const cwd = p.foreground_cwd || p.cwd || HOME;
       let argv = null, sessionPath = "", kind = p.agent || "shell";
-      if (p.agent === "tim-agent" && p.tokens?.session) {
+      if (isTa(p.agent) && p.tokens?.session) {
         argv = [taBin, "--session", p.tokens.session];
         if (takenIds.has(p.tokens.session)) { items.push({ skip: "already open", kind, cwd }); continue; }
       } else if (p.agent === "pi" && p.agent_session?.value) {
@@ -1266,7 +1283,7 @@ async function importHerdr(opts = {}) {
       } else if (opts.agentsOnly) { items.push({ skip: "not an agent", kind, cwd }); continue; }
       // A readable name: herdr's terminal title when it is not just the command line.
       const t = (p.terminal_title_stripped || "").replace(/^π\s*-\s*/, "").replace(/\s*-\s*[\w.-]+$/, "").trim();
-      const title = /^(clear;|tim-agent|pi\b)/.test(t) ? "" : t;
+      const title = /^(clear;|ta|ta\b|pi\b)/.test(t) ? "" : t;
       items.push({ argv, cwd, kind, sessionPath, title });
     }
     plan.push({ name: hw.label || `herdr ${hw.number}`, cwd: items.find((i) => i.cwd)?.cwd || HOME, items });
@@ -1338,7 +1355,7 @@ async function openSession(ref, opts = {}) {
   const lockPid = !opts.force ? sessionLockPid(hit.path) : 0;
   if (lockPid) throw new Error(`session ${hit.id.slice(0, 8)} is open in another process (pid ${lockPid}); close it there first`);
   const prof = opts.profile || config.defaultProfile;
-  const base = config.profiles[prof]?.argv || ["tim-agent"];
+  const base = config.profiles[prof]?.argv || ["ta"];
   return createPane({ argv: [...base, "--session", hit.id], cwd: hit.cwd, profile: prof, sessionPath: hit.path, name: opts.name, ws: opts.ws && workspaces.has(opts.ws) ? opts.ws : undefined });
 }
 
@@ -1461,7 +1478,7 @@ function writeInput(p, text, enter) {
 
 /** Spawn a pane and type a first prompt once the agent is ready (quiet output). */
 async function sendWhenReady(p, prompt) {
-  // tim-agent 0.8.39+ opens an agent channel once its UI is up: send the prompt
+  // ta 0.8.39+ opens an agent channel once its UI is up: send the prompt
   // through it (the same path as typing, but only after the editor takes input).
   // Typing it at bracketed-paste time left it unsubmitted in the box about 1 in 3
   // times (phone test 2026-12-27: the prompt sat at "working", never submitted).
@@ -1472,7 +1489,7 @@ async function sendWhenReady(p, prompt) {
     }
     await new Promise((r) => setTimeout(r, 100));
     // An agent that never opens a channel (pi, claude, an old ta): fall back below.
-    if (i === 30 && !(p.argv || []).join(" ").includes("tim-agent")) break;
+    if (i === 30 && !isTa(p.argv?.[0] ? basename(String(p.argv[0])).replace(/\.(cmd|exe)$/i, "") : "")) break;
   }
   // Ready = the app turned on bracketed paste (pi-tui does this when its
   // editor is live) and output has been quiet for a moment. Plain programs
@@ -1636,7 +1653,7 @@ async function api(method, a = {}, client) {
     case "tsm.agent.command": return await agents.command(a);
     case "tsm.redraw": {
       // Make programs repaint their whole screen (a stale or half-drawn one):
-      // shrink the terminal by a row and put it back. TUIs (tim-agent, pi)
+      // shrink the terminal by a row and put it back. TUIs (ta, pi)
       // redraw everything on a resize.
       const list = a.all ? order.map((id) => panes.get(id)).filter((p) => p?.pty && !p.lazy && !p.scratch) : [findPane(a.pane)].filter(Boolean);
       if (!a.all && !list.length) throw new Error(`no pane ${a.pane}`);
@@ -1969,7 +1986,7 @@ async function api(method, a = {}, client) {
         const o = { name: p.name || "", cwd: p.cwd };
         if (p.isShell && p.profile !== "shell" && !config.profiles[p.profile]) o.profile = "shell";
         else if (p.profile && config.profiles[p.profile]) o.profile = p.profile;
-        else if (p.agent && config.profiles[p.agent === "tim-agent" ? "tim" : p.agent]) o.profile = p.agent === "tim-agent" ? "tim" : p.agent;
+        else if (p.agent && config.profiles[isTa(p.agent) ? "tim" : p.agent]) o.profile = isTa(p.agent) ? "tim" : p.agent;
         else o.argv = p.argv;
         return o;
       };
@@ -2787,7 +2804,7 @@ function listen() {
     setInterval(pollCwds, 2000).unref();
     setInterval(pollGit, 5000).unref();
     setInterval(trimIdleScrollback, Number(process.env.TSM_TRIM_EVERY_MS) || 5 * 60e3).unref();
-    // Release check: shortly after start, then hourly (cached 1 h per host, like tim-agent).
+    // Release check: shortly after start, then hourly (cached 1 h per host, like ta).
     setTimeout(() => checkUpdate(), 3000).unref();
     setInterval(() => checkUpdate(), Number(process.env.TSM_UPDATE_EVERY_MS) || UPDATE.TTL_MS).unref();
   });

@@ -1,7 +1,7 @@
 ; Windows installer for tsm (NSIS): for winget and a plain double-click install.
 ; Built by .github/workflows/release.yml on the Windows runner, from the repo root:
 ;   makensis /NOCD /DVERSION=0.6.0 /DTGZ=tsm-0.6.0.tgz packaging\tsm.nsi
-; Same layout as tim-agent's installer: npm install --global into %LOCALAPPDATA%\Programs\tsm
+; Same layout as ta's installer: npm install --global into %LOCALAPPDATA%\Programs\tsm
 ; with the official Node.js (MSI), that folder on the user PATH, an uninstaller, and the tsm
 ; app (icon, Windows Terminal profile, Start menu + desktop shortcuts: scripts\windows-app.ps1).
 ; Silent: setup.exe /S. Tests: /PATHVAR=<name> edits that user variable instead of Path;
@@ -116,7 +116,7 @@ Section "tsm" SEC_MAIN
   Delete "$INSTDIR\${TGZ}"
   ; tsm.cmd is an npm shim in $INSTDIR: put it on the user PATH. Never through
   ; ReadRegStr/WriteRegExpandStr: NSIS strings stop at 1024 chars, and a longer PATH read as
-  ; "" was overwritten whole (tim-agent's installer, 2026-12-28).
+  ; "" was overwritten whole (ta's installer, 2026-12-28).
   !insertmacro PATHVAR_FROM_CMDLINE ""
   nsExec::ExecToStack 'powershell -NoProfile -Command "$$v=\"$PathVar\"; $$d=\"$INSTDIR\"; $$p=[Environment]::GetEnvironmentVariable($$v,\"User\"); $$parts=@(); if ($$p) { $$parts=$$p -split \";\" | Where-Object { $$_ -and $$_ -ne $$d } }; [Environment]::SetEnvironmentVariable($$v, (($$parts + $$d) -join \";\"), \"User\")"'
   Pop $0

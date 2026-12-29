@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// tsm — session manager for tim-agent (and pi). See README.md.
+// tsm — session manager for ta (and pi). See README.md.
 import net from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -116,16 +116,16 @@ function parse(argv) {
   return o;
 }
 
-const HELP = `tsm — session manager for tim-agent / pi
+const HELP = `tsm — session manager for ta / pi
 
   tsm                          attach (starts the server if needed)
   tsm a [pane]                 attach, focus a pane
   tsm ls [--json]              live panes with state
   tsm new [-P profile] [-C dir] [-n name] [-p prompt] [-d] [-- cmd args]
-                               new pane (default profile: tim-agent)
+                               new pane (default profile: ta)
   tsm open <session-id|query>  resume a saved session in a pane
   tsm sessions [query] [--json] [--limit N]
-                               search saved sessions (pi + tim-agent)
+                               search saved sessions (pi + ta)
   tsm send <pane> <text>       type text + Enter into a pane (--no-enter)
   tsm msg <[machine:]pane> <text>  message another pane, here or on another machine: labelled with
                                the sender, toast in the window, queued after a running turn (text or stdin)
@@ -219,7 +219,7 @@ async function main() {
     return console.log(`tsm ${VERSION}`);
   }
   if (cmd === "version") {
-    // tim-agent /version: this version, the running server's, and whether a newer release exists.
+    // ta /version: this version, the running server's, and whether a newer release exists.
     const U = await import("./update.mjs");
     const latest = await U.latestRelease({ force: true });
     const srv = (await alive()) ? await call("tsm.version", {}, 30000).catch(() => null) : null;
@@ -232,7 +232,7 @@ async function main() {
     return;
   }
   if (cmd === "update") {
-    // tim-agent update: the latest release into every tsm install on PATH, then the live restart.
+    // ta update: the latest release into every tsm install on PATH, then the live restart.
     const U = await import("./update.mjs");
     const uo = parse(rest), force = !!uo.force;
     // --file <tgz>: install a release tarball you copied over (hosts without gh).

@@ -655,7 +655,7 @@ export async function attach(opts = {}) {
   // and " new … menu" at the bottom. No numbers: Alt+1..9 still selects by position.
   const NAME_X = 3; // column where the name starts
   // Display name: user name, else the first prompt, else the command without
-  // env wrappers / VAR=value / paths ("env X=1 /opt/bin/tim-agent -m q" -> "tim-agent -m q").
+  // env wrappers / VAR=value / paths ("env X=1 /opt/bin/ta -m q" -> "ta -m q").
   function paneLabel(p) {
     if (p.name) return p.name;
     // The only pane of a space you named: it goes by the space's name
@@ -1215,7 +1215,7 @@ export async function attach(opts = {}) {
       rows.push({ text: "" });
       return rows;
     };
-    const head = [{ text: "tsm — session manager for tim-agent & pi", col: T.accent, bold: true }, { text: "no panes yet · Enter starts an agent here", col: T.dim }, { text: "" }];
+    const head = [{ text: "tsm — session manager for ta & pi", col: T.accent, bold: true }, { text: "no panes yet · Enter starts an agent here", col: T.dim }, { text: "" }];
     let blocks = welcomeBlocks();
     const fitOnce = () => {
       const r = blocks.map(renderBlock);
@@ -2159,7 +2159,7 @@ export async function attach(opts = {}) {
       { label: "go to…", hint: kb("find"), run: () => action("find") },
       { label: "keys & help", hint: kb("help"), run: () => action("help") },
       { label: "detach (agents keep running)", hint: kb("detach"), run: () => action("detach") },
-      // Like tim-agent's /update: new code in, agents keep running (live handoff).
+      // Like ta's /update: new code in, agents keep running (live handoff).
       // The server's platform decides (a Windows server restarts every agent;
       // this window may be a Mac attached over --machine).
       ...(update.available ? [{ label: `update tsm to ${update.available.version}${update.live === false ? " (restarts agents)" : ""}`, run: () => updateTsm() }] : []),
@@ -2232,15 +2232,15 @@ export async function attach(opts = {}) {
     const at = { ...lastClick };
     const cur = await currentSetting();
     const items = themeNames().map((n) => ({
-      label: n, hint: n === cur.name ? "current" : n === "tim" ? "tim-agent" : n === "pi" ? "follow pi" : "",
+      label: n, hint: n === cur.name ? "current" : n === "tim" ? "ta" : n === "pi" ? "follow pi" : "",
       run: async () => {
-        if (cur.forcedByEnv) return setFlash(`TIM_AGENT_THEME=${cur.name} is set; unset it to switch here`);
-        await setTaTheme(n);   // tim-agent setting; the watcher repaints this and every other tsm
+        if (cur.forcedByEnv) return setFlash(`TA_THEME=${cur.name} is set; unset it to switch here`);
+        await setTaTheme(n);   // ta setting; the watcher repaints this and every other tsm
         await applyTheme();
-        setFlash(`theme ${n} — tim-agent panes pick it up on their next start`);
+        setFlash(`theme ${n} — ta panes pick it up on their next start`);
       },
     }));
-    popup = { ...at, title: "theme (shared with tim-agent)", items, sel: Math.max(0, items.findIndex((i) => i.label === cur.name)) };
+    popup = { ...at, title: "theme (shared with ta)", items, sel: Math.max(0, items.findIndex((i) => i.label === cur.name)) };
     markDirty();
   }
 
@@ -2818,8 +2818,8 @@ export async function attach(opts = {}) {
   out.on("resize", relayout);
   process.on("SIGTERM", onSigTerm);
   process.on("SIGHUP", onSigHup);
-  // Colours: tim-agent's theme now, and again whenever its setting changes
-  // (its /settings, another tsm, pi's theme when tim-agent follows pi).
+  // Colours: ta's theme now, and again whenever its setting changes
+  // (its /settings, another tsm, pi's theme when ta follows pi).
   await applyTheme();
   if (!gone) stopTheme = await watchTheme(() => { if (!gone) applyTheme().then(() => themeName !== "own" && setFlash(`theme: ${themeName}`)); });
 }

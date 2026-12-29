@@ -10,7 +10,7 @@ of the herdr CLI over tsm's socket passes on both builds with identical results.
 `pane neighbor/resize/swap/focus --direction`, `worktree list/create/open/remove` and `pane current`
 with no window attached missing or failing over the herdr API; all fixed in 0.5.24.
 
-Legend: ✅ in tsm · 🟡 partial · ❌ missing · ➖ not needed for this setup (tim-agent / pi on one Mac)
+Legend: ✅ in tsm · 🟡 partial · ❌ missing · ➖ not needed for this setup (ta / pi on one Mac)
 
 ## 1. Sessions, persistence, server
 | herdr | tsm | notes |
@@ -77,7 +77,7 @@ Legend: ✅ in tsm · 🟡 partial · ❌ missing · ➖ not needed for this set
 ## 6. Agent state and integrations
 | herdr | tsm | notes |
 |---|---|---|
-| socket protocol for hooks: `pane.report_agent`, `report_agent_session`, `report_metadata`, `release_agent`, `agent.list` | ✅ | same socket env vars, so tim-agent and the pi extension report unchanged |
+| socket protocol for hooks: `pane.report_agent`, `report_agent_session`, `report_metadata`, `release_agent`, `agent.list` | ✅ | same socket env vars, so ta and the pi extension report unchanged |
 | OSC 7501 status (blocked + message) | ✅ | herdr 0.9.5 does not read it, tsm does |
 | screen detection for agents without hooks (Claude Code, Codex, Kiro, Qwen, …) + manifests | ✅ | uses herdr's own manifests (22 agents, 144 rules). Checked against `herdr agent explain` on real Claude Code screens: same state and rule every time |
 | `agent explain` | ✅ | `tsm explain <pane>` |
@@ -113,7 +113,7 @@ Legend: ✅ in tsm · 🟡 partial · ❌ missing · ➖ not needed for this set
 |---|---|---|
 | sidebar: spaces + agents, resize, collapse | ✅ | drag width/split, `C-\ z`. All-spaces agent list |
 | session navigator `prefix+g` (search workspaces/tabs/panes) | ✅ | `C-\\ g` fuzzy finder over live spaces/tabs/panes (name, prompt, folder, session, id), `tsm find` |
-| themes (17 + light + terminal palette) | ✅ | follows tim-agent's theme live. Custom colours |
+| themes (17 + light + terminal palette) | ✅ | follows ta's theme live. Custom colours |
 | settings popup | ✅ | `C-\\ ,` writes single keys to config.json, keeps the rest |
 | keybinding config, prefix, direct keys, help filter | ✅ | no `/` filter in help |
 | config validation + diagnostics | ✅ | `tsm doctor` (keys, types, did-you-mean, profiles, actions, sounds, tools); `tsm reload` warns |

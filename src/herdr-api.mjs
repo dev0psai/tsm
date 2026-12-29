@@ -288,7 +288,7 @@ export function makeHerdrApi(ctx) {
       }
       case "agent.start": {
         const p = pane(prm.pane_id);
-        const argv = [prm.kind === "tim" ? "tim-agent" : prm.kind, ...(prm.args || [])].map((s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, "'\\''")}'`));
+        const argv = [prm.kind === "tim" ? "ta" : prm.kind, ...(prm.args || [])].map((s) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, "'\\''")}'`));
         await api("tsm.send", { pane: p.id, text: argv.join(" "), enter: true });
         if (prm.name) await api("tsm.rename", { pane: p.id, name: prm.name });
         const t0 = Date.now(), limit = prm.timeout_ms ?? 30000;

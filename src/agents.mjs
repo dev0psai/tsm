@@ -1,6 +1,6 @@
-// Agent channel: structured events from tim-agent panes, for the phone app.
+// Agent channel: structured events from ta panes, for the phone app.
 //
-// tim-agent in a pane connects with {"method":"tsm.agent.attach","params":{pane,token}}
+// ta in a pane connects with {"method":"tsm.agent.attach","params":{pane,token}}
 // (the pane's OSC7577 token proves it runs in that pane) and then sends JSON lines:
 //   {"type":"hello", sessionId, sessionPath, cwd, model, version, name}
 //   {"type":"event", event:{...pi wire record...}}
@@ -114,7 +114,7 @@ export function makeAgents({ log, findPane, panes }) {
     const p = findPane(params?.pane);
     if (!p) throw new Error(`no pane ${params?.pane}`);
     const ch = chans.get(p.id);
-    if (!ch?.sock) throw new Error(`${p.id} has no agent channel (tim-agent 0.8.39+ in a tsm pane)`);
+    if (!ch?.sock) throw new Error(`${p.id} has no agent channel (ta 0.8.39+ in a tsm pane)`);
     const c = params.command || {};
     if (!["prompt", "steer", "follow_up", "abort"].includes(c.type)) throw new Error(`unknown command ${c.type}`);
     const id = String(nextCmd++);

@@ -18,9 +18,9 @@ mkdirSync(DIR, { recursive: true, mode: 0o700 });
 
 export const DEFAULT_CONFIG = {
   // Prefix key, then a single key from `bindings`.
-  // One key or a list. Ctrl+\ is unused by tim-agent, pi, pi-tui and herdr (Ctrl+B).
+  // One key or a list. Ctrl+\ is unused by ta, pi, pi-tui and herdr (Ctrl+B).
   // Windows: also Ctrl+Q. 1Password's global autofill shortcut is Ctrl+\ there
-  // (it never reaches tsm on a Windows host), and Ctrl+Q is unused by tim-agent / pi and
+  // (it never reaches tsm on a Windows host), and Ctrl+Q is unused by ta / pi and
   // has no flow-control meaning in a Windows console. Elsewhere Ctrl+Q can be
   // XON (flow control), so it is Windows only. The active prefix shows in the
   // status bar.
@@ -73,7 +73,7 @@ export const DEFAULT_CONFIG = {
   // Attaching to an empty server starts a defaultProfile pane in the current dir.
   autoStart: true,
   profiles: {
-    tim: { argv: ["tim-agent"], env: {} },
+    tim: { argv: ["ta"], env: {} },
     pi: { argv: ["pi"], env: {} },
     shell: { argv: userShell(), env: {} },
   },
@@ -102,9 +102,9 @@ export const DEFAULT_CONFIG = {
   restore: true,
   scrollback: 5000,
   fps: 60,
-  // "ta" (default): colours follow tim-agent's theme live (its /settings →
-  // theme, TIM_AGENT_THEME, pi's theme when that is "pi"); picking a theme
-  // in tsm (menu → theme) writes tim-agent's setting, so both stay in step.
+  // "ta" (default): colours follow ta's theme live (its /settings →
+  // theme, TA_THEME, pi's theme when that is "pi"); picking a theme
+  // in tsm (menu → theme) writes ta's setting, so both stay in step.
   // "own": use only the colours in `theme` below.
   colors: "ta",
   // Overrides on top (with colors "ta") or the whole palette (with "own").

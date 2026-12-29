@@ -1,5 +1,5 @@
 // Session index over ~/.pi/agent/sessions/<cwd-slug>/<ts>_<uuid>.jsonl
-// (pi and tim-agent share the format). Incremental: a file is re-read only
+// (pi and ta share the format). Incremental: a file is re-read only
 // when its size or mtime changed. Per file we read a head and a tail window,
 // never the whole file, except a one-time name scan when the name is not in
 // either window (session_info can sit anywhere).

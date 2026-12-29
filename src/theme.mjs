@@ -1,13 +1,12 @@
-// tsm colours from tim-agent's theme, live.
+// tsm colours from ta's theme, live.
 //
-// tim-agent picks its theme from TIM_AGENT_THEME or "theme" in
-// ~/.config/tim-agent/settings.json: "tim" (its own palette, the default),
-// "pi" (whatever pi's settings.json says), "dark", "light", or a custom
-// ~/.pi/agent/themes/<name>.json. We load the installed tim-agent's own
-// theme.js and pi-tui colour code, so the colours (okhsl etc.) match exactly.
-// Writing goes through tim-agent's saveUserSettings, the same call its
-// /settings command makes.
-import { existsSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
+// ta (called tim-agent before 0.8.75) picks its theme from TA_THEME / TIM_AGENT_THEME or
+// "theme" in its settings.json (~/.config/ta, or ~/.config/tim-agent for older ta): "tim"
+// (its own palette, the default), "pi" (whatever pi's settings.json says), "dark", "light",
+// or a custom ~/.pi/agent/themes/<name>.json. We load the installed ta's own theme.js and
+// pi-tui colour code, so the colours (okhsl etc.) match exactly. Writing goes through ta's
+// saveUserSettings, the same call its /settings command makes.
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { HOME } from "./common.mjs";
@@ -15,13 +14,32 @@ import { HOME } from "./common.mjs";
 const AGENT_DIR = join(HOME, ".pi", "agent");
 
 function findTimAgent() {
-  if (process.env.TSM_TIM_AGENT) return process.env.TSM_TIM_AGENT;
+  if (process.env.TSM_TA || process.env.TSM_TIM_AGENT) return process.env.TSM_TA || process.env.TSM_TIM_AGENT;
   for (const d of (process.env.PATH || process.env.Path || "").split(delimiter).concat(["/opt/homebrew/bin", "/usr/local/bin"])) {
-    // Windows: npm's tim-agent.cmd shim sits next to node_modules\tim-agent\dist\cli.js.
+    // Windows: npm's ta.cmd / tim-agent.cmd shims sit next to node_modules\tim-agent\dist\cli.js
+    // (the npm package keeps its name).
     if (process.platform === "win32") { const js = join(d, "node_modules", "tim-agent", "dist", "cli.js"); if (existsSync(js)) return js; continue; }
-    const p = join(d, "tim-agent");
-    if (existsSync(p)) return p;
+    // ta, else tim-agent (ta before the rename). Homebrew's ta is a launcher script, not a link
+    // to cli.js: read the cli.js path out of it.
+    for (const n of ["ta", "tim-agent"]) {
+      const p = join(d, n);
+      if (!existsSync(p)) continue;
+      const js = cliOf(p);
+      if (js) return js;
+    }
   }
+  return null;
+}
+/** The cli.js a ta command runs: the file itself (npm link), or the path in a launcher script (Homebrew). */
+function cliOf(p) {
+  try {
+    const real = realpathSync(p);
+    if (real.endsWith(".js")) return real;
+    if (statSync(real).size < 4096) {
+      const m = /"([^"]+\/dist\/cli\.js)"/.exec(readFileSync(real, "utf8"));
+      if (m && existsSync(m[1])) return m[1];
+    }
+  } catch { }
   return null;
 }
 
@@ -36,7 +54,7 @@ async function loadTa() {
     const imp = (p) => import(pathToFileURL(p).href);
     const theme = await imp(join(dist, "theme.js"));
     const us = await imp(join(dist, "user-settings.js"));
-    // pi-tui sits next to tim-agent (hoisted) or under it.
+    // pi-tui sits next to ta (hoisted) or under it.
     let tuiIndex = join(dist, "..", "node_modules", "@earendil-works", "pi-tui", "dist", "index.js");
     if (!existsSync(tuiIndex)) tuiIndex = join(dist, "..", "..", "@earendil-works", "pi-tui", "dist", "index.js");
     const tui = await imp(tuiIndex);
@@ -62,7 +80,7 @@ function toHex(m, v) {
   return "#" + [r, g, b].map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, "0")).join("");
 }
 
-// tim-agent token -> tsm colour role. First token that resolves wins.
+// ta token -> tsm colour role. First token that resolves wins.
 const MAP = {
   accent: ["accent"],
   text: ["text"],
@@ -77,9 +95,9 @@ const MAP = {
 };
 
 /**
- * Current tim-agent theme as tsm colours: { name, colors } or null when
- * tim-agent is not installed. barBg is "" (terminal background), like
- * tim-agent and herdr, so light themes look right.
+ * Current ta theme as tsm colours: { name, colors } or null when
+ * ta is not installed. barBg is "" (terminal background), like
+ * ta and herdr, so light themes look right.
  */
 export async function taTheme(env = process.env) {
   const m = await loadTa();
@@ -103,7 +121,7 @@ export async function taTheme(env = process.env) {
   }
 }
 
-/** Theme names tim-agent accepts: built-ins plus ~/.pi/agent/themes/*.json. */
+/** Theme names ta accepts: built-ins plus ~/.pi/agent/themes/*.json. */
 export function themeNames() {
   const names = ["tim", "pi", "dark", "light"];
   try {
@@ -112,30 +130,31 @@ export function themeNames() {
   return [...new Set(names)];
 }
 
-/** The theme tim-agent will use (its setting; TIM_AGENT_THEME wins). */
+/** The theme ta will use (its setting; TA_THEME / TIM_AGENT_THEME wins). */
 export async function currentSetting(env = process.env) {
   const m = await loadTa();
-  if (env.TIM_AGENT_THEME) return { name: env.TIM_AGENT_THEME, forcedByEnv: true };
+  const forced = env.TA_THEME || env.TIM_AGENT_THEME;
+  if (forced) return { name: forced, forcedByEnv: true };
   return { name: m?.loadUserSettings(env).theme || "tim", forcedByEnv: false };
 }
 
-/** Save the theme in tim-agent's settings (what its /settings → theme does). */
+/** Save the theme in ta's settings (what its /settings → theme does). */
 export async function setTaTheme(name, env = process.env) {
   const m = await loadTa();
-  if (!m) throw new Error("tim-agent is not installed, cannot set its theme");
+  if (!m) throw new Error("ta is not installed, cannot set its theme");
   if (!themeNames().includes(name)) throw new Error(`unknown theme ${name} (have: ${themeNames().join(", ")})`);
   m.saveUserSettings({ theme: name === "tim" ? undefined : name }, env);
   return m.settingsPath(env);
 }
 
 /**
- * Call `onChange` when anything that decides tim-agent's theme changes:
+ * Call `onChange` when anything that decides ta's theme changes:
  * its settings.json, pi's settings.json (for "pi"), custom theme files.
  * fs.watch on the directories plus a slow stat poll as a safety net.
  */
 export async function watchTheme(onChange, env = process.env) {
   const m = await loadTa();
-  const files = [m ? m.settingsPath(env) : join(HOME, ".config", "tim-agent", "settings.json"), join(AGENT_DIR, "settings.json")];
+  const files = [m ? m.settingsPath(env) : join(HOME, ".config", existsSync(join(HOME, ".config", "ta")) ? "ta" : "tim-agent", "settings.json"), join(AGENT_DIR, "settings.json")];
   const dirs = [...new Set([...files.map(dirname), join(AGENT_DIR, "themes")])].filter((d) => existsSync(d));
   let t = null;
   const fire = () => { clearTimeout(t); t = setTimeout(onChange, 120); };

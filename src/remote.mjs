@@ -130,7 +130,7 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
           return reply({ spaces: (ls.workspaces || []).map((w) => ({ id: w.id, name: w.name, cwd: w.cwd })) });
         }
         case "new": {
-          // A new tim-agent pane in its own space (or an existing one), optionally with a first prompt.
+          // A new ta pane in its own space (or an existing one), optionally with a first prompt.
           // The configured agent profile (config "phoneProfile", else defaultProfile).
           const r = await call("tsm.new", { profile: config.phoneProfile || config.defaultProfile || "tim", cwd: p.cwd || undefined, name: p.name || undefined, ws: p.space || undefined, newWs: !p.space, wsName: p.name || undefined, focus: false, prompt: p.prompt || undefined });
           return reply({ pane: r.pane.id });

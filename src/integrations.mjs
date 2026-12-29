@@ -105,7 +105,7 @@ export const INTEGRATIONS = {
     },
   },
   skill: {
-    what: "agent skill: tells tim-agent / pi how to drive tsm (~/.agents/skills/tsm/SKILL.md)",
+    what: "agent skill: tells ta / pi how to drive tsm (~/.agents/skills/tsm/SKILL.md)",
     file: () => join(process.env.TSM_SKILLS_DIR || join(home(), ".agents", "skills"), "tsm", "SKILL.md"),
     src: () => modPath("../skills/tsm/SKILL.md", import.meta.url),
     status() { const f = this.file(); return { installed: existsSync(f), version: versionOf(f), latest: versionOf(this.src()), herdr: false }; },

@@ -4,7 +4,7 @@
 // Code, Codex, Gemini, …): the same rules herdr applies, ported from
 // herdr src/detect/manifest.rs (regions, gates, priority).
 //
-// Agents that report through pane.report_agent (tim-agent, pi) are never
+// Agents that report through pane.report_agent (ta, pi) are never
 // screen-scraped: a hook report always wins.
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join, basename } from "node:path";

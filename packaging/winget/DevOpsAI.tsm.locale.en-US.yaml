@@ -9,7 +9,7 @@ Moniker: tsm
 Author: Tim Bikbaev
 PackageUrl: https://github.com/dev0psai/homebrew-tsm
 License: MIT
-ShortDescription: Terminal session manager for tim-agent and pi coding agents
+ShortDescription: Terminal session manager for ta and pi coding agents
 Description: Persistent agent panes that keep running after you detach, a live status sidebar, search over saved sessions, and a scriptable CLI. A replacement for herdr.
 Tags:
 - terminal

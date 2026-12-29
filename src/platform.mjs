@@ -88,7 +88,7 @@ export function defaultSoundDirs() {
 }
 
 /**
- * argv that ConPTY can start. Windows: "tim-agent" is an npm shim
+ * argv that ConPTY can start. Windows: "ta" is an npm shim
  * (tim-agent.cmd / .ps1), which CreateProcess cannot run by name. A node
  * package shim becomes `node <its script>` (the agent sees a plain node
  * process, and tsm still knows which agent it is); other .cmd / .bat files go

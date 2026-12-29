@@ -1,5 +1,5 @@
 # windows-app.ps1: "tsm" app on Windows: icon, Windows Terminal profile, Start menu + desktop shortcuts.
-# Same layout as the tim-agent app. Re-runnable.
+# Same layout as the ta app. Re-runnable.
 # Undo: delete the two tsm.lnk files, %LOCALAPPDATA%\tsm\, and the WT fragment folder Fragments\tsm.
 # -TsmDir <dir>: the install folder holding tsm.cmd (the installer passes it: its PATH is not updated yet).
 param([string]$TsmDir = "")
@@ -72,7 +72,7 @@ foreach ($dir in $start, $desk) {
   $l.Arguments = "--window new -p `"tsm`" --title tsm"
   $l.WorkingDirectory = $env:USERPROFILE
   $l.IconLocation = "$ico,0"
-  $l.Description = "tsm: tim-agent session manager"
+  $l.Description = "tsm: ta session manager"
   $l.Save()
   "shortcut: " + (Join-Path $dir "tsm.lnk")
 }

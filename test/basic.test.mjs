@@ -971,6 +971,7 @@ test("import-herdr: dry run changes nothing; import parks panes; second import i
 import net from "node:net";
 const snap = { workspaces: [{ workspace_id: "wA", label: "video", number: 1 }], panes: [
   { pane_id: "wA:p1", workspace_id: "wA", agent: "tim-agent", tokens: { session: "cccccccc-0000-0000-0000-000000000003" }, cwd: ${JSON.stringify(tmpdir())} },
+  { pane_id: "wA:p3", workspace_id: "wA", agent: "ta", tokens: { session: "cccccccc-0000-0000-0000-000000000004" }, cwd: ${JSON.stringify(tmpdir())} },
   { pane_id: "wA:p2", workspace_id: "wA", agent: null, cwd: ${JSON.stringify(tmpdir())} } ] };
 net.createServer((c) => c.on("data", (d) => {
   const m = JSON.parse(String(d).split("\\n")[0]);
@@ -984,12 +985,17 @@ net.createServer((c) => c.on("data", (d) => {
   try {
     const before = JSON.parse(tsm("ls", "--json").stdout).length;
     const dry = tsm("import-herdr", "--dry-run", "--socket", hs);
-    assert.match(dry.stdout, /would create 1 workspaces, 1 panes/, dry.stderr);
+    // An agent reported as "tim-agent" (ta before the rename) and one as "ta": both are ta.
+    assert.match(dry.stdout, /would create 1 workspaces, 2 panes/, dry.stderr);
     assert.equal(JSON.parse(tsm("ls", "--json").stdout).length, before);
-    assert.match(tsm("import-herdr", "--socket", hs).stdout, /imported 1 workspaces, 1 panes/);
-    const p = JSON.parse(tsm("ls", "--json").stdout).find((x) => x.sessionId === "cccccccc-0000-0000-0000-000000000003");
+    assert.match(tsm("import-herdr", "--socket", hs).stdout, /imported 1 workspaces, 2 panes/);
+    const all = JSON.parse(tsm("ls", "--json").stdout);
+    const p = all.find((x) => x.sessionId === "cccccccc-0000-0000-0000-000000000003");
     assert.equal(p.state, "parked");
     assert.equal(p.pid, null, "nothing started");
+    const q = all.find((x) => x.sessionId === "cccccccc-0000-0000-0000-000000000004");
+    assert.ok(q, "an agent reported as ta is imported too");
+    assert.deepEqual(q.argv.slice(1), ["--session", "cccccccc-0000-0000-0000-000000000004"]);
     assert.match(tsm("import-herdr", "--socket", hs).stdout, /imported 0 workspaces, 0 panes/);
   } finally { child.kill(); }
 });
@@ -1652,16 +1658,16 @@ test("live handoff keeps a pane's images (pi never re-sends an uploaded image)",
   t("stop"); rmSync(T, { recursive: true, force: true });
 });
 
-test("images inline: panes get TIM_AGENT_TSM_IMAGES=1 (ta sends pictures); marker: not set", () => {
+test("images inline: panes get TA_TSM_IMAGES=1 and TIM_AGENT_TSM_IMAGES=1 (ta, old and new names); marker: not set", () => {
   for (const [mode, want] of [["inline", "1"], ["marker", ""]]) {
     const T = mkdtempSync(join(tmpdir(), "tsm-imgenv-"));
     const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "config.json"), TSM_PANE: "" };
-    delete e.TIM_AGENT_TSM_IMAGES;
+    delete e.TIM_AGENT_TSM_IMAGES; delete e.TA_TSM_IMAGES;
     writeFileSync(join(T, "config.json"), JSON.stringify({ autoStart: false, git: false, images: mode }));
     const t = (...a) => spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 });
-    const p = t("new", "-d", "-C", T, "--", "sh", "-c", 'echo "IMG=[$TIM_AGENT_TSM_IMAGES]"; sleep 100000').stdout.trim();
+    const p = t("new", "-d", "-C", T, "--", "sh", "-c", 'echo "IMG=[$TIM_AGENT_TSM_IMAGES] NEW=[$TA_TSM_IMAGES]"; sleep 100000').stdout.trim();
     spawnSync("sleep", ["0.5"]);
-    assert.match(t("capture", p).stdout, new RegExp(`IMG=\\[${want}\\]`), `images ${mode}`);
+    assert.match(t("capture", p).stdout, new RegExp(`IMG=\\[${want}\\] NEW=\\[${want}\\]`), `images ${mode}`);
     t("stop"); rmSync(T, { recursive: true, force: true });
   }
 });
@@ -2260,4 +2266,22 @@ test("install kinds: brew keg, Windows installer, npm prefix, checkout; brew ser
   // The release check: the tap's formula url names the version; no GitHub login needed.
   const tag = await U.latestRelease({ env: { XDG_CACHE_HOME: mkdtempSync(join(tmpdir(), "tsm-cache-")) }, force: true, fetchers: [async () => { const f = "  url \"https://raw.githubusercontent.com/dev0psai/homebrew-tsm/main/tsm-9.8.7.tgz\""; const m = /url "[^"]*\/tsm-(\d+\.\d+\.\d+[^"]*)\.tgz"/.exec(f); return m ? `v${m[1]}` : undefined; }] });
   assert.equal(tag, "v9.8.7");
+});
+
+test("ta (renamed from tim-agent in ta 0.8.75): default profile starts ta, or tim-agent on a machine that only has the old name", () => {
+  if (process.platform === "win32") return;
+  for (const [have, want] of [[["ta", "tim-agent"], "ta"], [["tim-agent"], "tim-agent"]]) {
+    const T = mkdtempSync(join(tmpdir(), "tsm-taname-"));
+    const bin = join(T, "bin"); mkdirSync(bin);
+    // Fake ta commands: print which name was run.
+    for (const n of have) writeFileSync(join(bin, n), `#!/bin/sh\necho "RAN=${n} $*"; sleep 100000\n`, { mode: 0o755 });
+    const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "config.json"), TSM_PANE: "", PATH: `${bin}:/usr/bin:/bin` };
+    writeFileSync(join(T, "config.json"), JSON.stringify({ autoStart: false, git: false }));
+    const t = (...a) => spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 });
+    try {
+      const p = t("new", "-d", "-C", T).stdout.trim();
+      let out = ""; for (let k = 0; k < 30 && !/RAN=/.test(out); k++) { spawnSync("sleep", ["0.1"]); out = t("capture", p).stdout; }
+      assert.match(out, new RegExp(`RAN=${want}\\b`), `with ${have.join(" + ")} on PATH the default profile runs ${want}`);
+    } finally { t("stop"); rmSync(T, { recursive: true, force: true }); }
+  }
 });
