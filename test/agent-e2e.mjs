@@ -50,7 +50,7 @@ writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultModel: "s
 const env = { ...process.env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "c.json"), TSM_HERDR_SOCKET: "/tmp/no-herdr.sock", TSM_SOUND_PLAYER: "true", TSM_UPDATE_CHECK: "0", TSM_PANE: "", TSM_SESSIONS: join(T, "sessions") };
 writeFileSync(join(T, "c.json"), JSON.stringify({ autoStart: false, git: false }));
 const t = (...a) => spawnSync(process.execPath, [TSM, ...a], { env, encoding: "utf8", timeout: 30000 });
-const paneEnv = ["env", `TIM_AGENT_PI_DIR=${agentDir}`, "TIM_AGENT_HINDSIGHT=0", "TIM_AGENT_PLUGINS=", "TIM_AGENT_UPDATE_CHECK=0", "TIM_AGENT_MCP=0", "PI_SKIP_VERSION_CHECK=1"];
+const paneEnv = ["env", "-u", "TA_AGENT_DIR", "-u", "TA_PI_DIR", "-u", "TIM_AGENT_PI_DIR", "-u", "PI_CODING_AGENT_DIR", "-u", "TIM_AGENT_MODELS", `TA_AGENT_DIR=${agentDir}`, `TIM_AGENT_PI_DIR=${agentDir}`, "TIM_AGENT_HINDSIGHT=0", "TIM_AGENT_PLUGINS=", "TIM_AGENT_UPDATE_CHECK=0", "TIM_AGENT_MCP=0", "PI_SKIP_VERSION_CHECK=1"];
 const pane = t("new", "-d", "-C", T, "--", ...paneEnv, process.execPath, TA, "--model", "small").stdout.trim();
 
 const call = (method, params) => new Promise((res, rej) => {

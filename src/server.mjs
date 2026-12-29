@@ -828,8 +828,9 @@ function spawnInto(p, adopted) {
   proc.onData((d) => {
     p.activity = Date.now(); p.trimmed = false;
     scrapeSoon(p);
-    if (subscribers.size) matchSoon(p);
-    term.write(d);
+    // Output-match check after xterm has parsed the chunk (its write is async: starting the
+    // timer before the parse could read the screen too early and never recheck).
+    term.write(d, subscribers.size ? () => { if (subscribers.size) matchSoon(p); } : undefined);
     // Pictures move with their text: check their pins once this write is parsed.
     if (p.placements?.length || p.pinSig) term.write("", () => checkPins(p));
     for (const c of clients) if (shown(c, p.id)) c.out(FRAME.O, Buffer.concat([Buffer.from(p.id + "\0"), Buffer.from(d, "utf8")]));
