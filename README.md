@@ -1,3 +1,5 @@
+<img src="docs/img/tsm-icon.png" width="80" align="right" alt="tsm icon">
+
 # tsm
 
 A terminal session manager for coding agents ([ta](https://github.com/dev0psai/homebrew-ta), pi, Claude Code, Codex and others). Agent panes keep running after you detach; a sidebar shows which ones are working, finished or waiting for you; a scriptable CLI and a socket API let agents start, prompt and watch each other. It speaks herdr's socket API, so tools written for herdr work with it.

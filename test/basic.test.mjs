@@ -221,6 +221,9 @@ test("split view: attached client draws both panes; click focuses; typing goes t
   const a = tsm("new", "-d", "-n", "v-left", "--", "/bin/sh").stdout.trim();
   const b = tsm("split", a, "-n", "v-right", "--", "/bin/sh").stdout.trim();
   tsm("send", a, "echo LEFT-MARK"); tsm("send", b, "echo RIGHT-MARK");
+  // Both shells printed their mark before the window draws (a busy CI runner was slower than 1.2 s).
+  assert.equal(tsm("wait-output", a, "^LEFT-MARK$", "--timeout", "15").status, 0, "left shell up");
+  assert.equal(tsm("wait-output", b, "^RIGHT-MARK$", "--timeout", "15").status, 0, "right shell up");
   const m = (c, x, y, r) => `\x1b[<${c};${x};${y}${r ? "m" : "M"}`;
   // Sidebar 30 + │ => pane area starts at col 32 (1-based). Right pane: past the middle.
   const steps = [{ sleep: 1200, show: "both" }, { keys: m(0, 110, 10, 0) + m(0, 110, 10, 1), sleep: 600 }, { keys: "echo TYPED-RIGHT\r", sleep: 800 }];
@@ -521,7 +524,9 @@ test("events.subscribe: herdr envelope, current state on subscribe, created/clos
   assert.equal(tsm("wait-output", a, "^READY-2$", "--timeout", "10").status, 0, "shell up");
   tsm("send", a, "echo EV=$((40+2))");
   tsm("kill", b);
-  await new Promise((r) => setTimeout(r, 1200));
+  // Wait for the events (up to 10 s) instead of a fixed 1.2 s: a busy CI runner was slower.
+  for (let k = 0; k < 100 && !(got.some((e) => e.event === "pane.output_matched") && got.some((e) => e.event === "pane.closed" && e.data.pane_id === b)); k++) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 300)); // a duplicate match would arrive in this window
   s.destroy();
   assert.ok(got.some((e) => e.event === "pane.agent_status_changed" && e.data.pane_id === a), "current state sent on subscribe");
   assert.ok(got.some((e) => e.event === "pane.created" && e.data.pane_id === b));

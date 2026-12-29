@@ -31,6 +31,7 @@ const allowed = [
 	/^integrations\/[\w.-]+\.(sh|ts)$/,
 	/^skills\/[\w.-]+\/SKILL\.md$/,
 	/^scripts\/(postinstall\.mjs|windows-app\.ps1)$/,
+	/^assets\/tsm\.ico$/,
 	/^native\/(tsm-input\.swift|Cargo\.toml|Cargo\.lock)$/,
 	/^native\/src\/[\w.-]+\.rs$/,
 	/^native\/bin\/tsm-(linux-x64|darwin-arm64|darwin-x64)$/,
@@ -60,7 +61,7 @@ if (words.length) deny.push([new RegExp(`\\b(${words.map((w) => w.replace(/[.*+?
 else console.log("package check: PRIVATE_WORDS not set, private-word check skipped");
 const binary = (f) => f.startsWith("native/bin/");
 for (const f of files) {
-	if (f === "LICENSE" || f === "npm-shrinkwrap.json") continue;
+	if (f === "LICENSE" || f === "npm-shrinkwrap.json" || f === "assets/tsm.ico") continue; // the icon: image data, nothing to read
 	const text = readFileSync(join(root, f), binary(f) ? "latin1" : "utf8");
 	if (binary(f)) {
 		// 4. native binaries: only home-directory paths matter (they leak a user name).

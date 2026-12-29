@@ -1,4 +1,4 @@
-# windows-app.ps1: "tsm" app on Windows: icon, Windows Terminal profile, Start menu + desktop shortcuts.
+# windows-app.ps1: "tsm" app on Windows: icon (assets/tsm.ico), Windows Terminal profile, Start menu + desktop shortcuts.
 # Same layout as the ta app. Re-runnable.
 # Undo: delete the two tsm.lnk files, %LOCALAPPDATA%\tsm\, and the WT fragment folder Fragments\tsm.
 # -TsmDir <dir>: the install folder holding tsm.cmd (the installer passes it: its PATH is not updated yet).
@@ -8,36 +8,11 @@ $appDir = Join-Path $env:LOCALAPPDATA "tsm"
 New-Item -ItemType Directory -Force $appDir | Out-Null
 $ico = Join-Path $appDir "tsm.ico"
 
-# 1. Icon: dark rounded square, "tsm" in blue, written as a multi-size .ico (PNG frames).
-Add-Type -AssemblyName System.Drawing
-function Frame([int]$s) {
-  $bmp = New-Object System.Drawing.Bitmap $s, $s
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.SmoothingMode = "AntiAlias"; $g.TextRenderingHint = "AntiAliasGridFit"
-  $r = [int]($s * 0.22); $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $path.AddArc(0, 0, $r, $r, 180, 90); $path.AddArc($s - $r - 1, 0, $r, $r, 270, 90)
-  $path.AddArc($s - $r - 1, $s - $r - 1, $r, $r, 0, 90); $path.AddArc(0, $s - $r - 1, $r, $r, 90, 90); $path.CloseFigure()
-  $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 24, 28, 36))), $path)
-  $font = New-Object System.Drawing.Font "Consolas", ([float]($s * 0.36)), ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
-  $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = "Center"; $sf.LineAlignment = "Center"
-  $g.DrawString("tsm", $font, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 110, 170, 255))), (New-Object System.Drawing.RectangleF 0, 0, $s, $s), $sf)
-  $g.Dispose()
-  $ms = New-Object System.IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
-  return ,$ms.ToArray()
-}
-$sizes = 16, 32, 48, 256
-$frames = $sizes | ForEach-Object { ,(Frame $_) }
-$out = New-Object System.IO.MemoryStream; $w = New-Object System.IO.BinaryWriter $out
-$w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$sizes.Count)
-$offset = 6 + 16 * $sizes.Count
-for ($i = 0; $i -lt $sizes.Count; $i++) {
-  $s = $sizes[$i]; $b = if ($s -ge 256) { 0 } else { $s }
-  $w.Write([byte]$b); $w.Write([byte]$b); $w.Write([byte]0); $w.Write([byte]0)
-  $w.Write([uint16]1); $w.Write([uint16]32); $w.Write([uint32]$frames[$i].Length); $w.Write([uint32]$offset)
-  $offset += $frames[$i].Length
-}
-foreach ($f in $frames) { $w.Write($f) }
-[System.IO.File]::WriteAllBytes($ico, $out.ToArray())
+# 1. Icon: the tsm icon shipped in the package (assets/tsm.ico: blue t + teal dot on the dark
+#    tile, 16-256 px), copied next to the app's other files so shortcuts keep working across updates.
+$shipped = Join-Path $PSScriptRoot "..\assets\tsm.ico"
+if (-not (Test-Path $shipped)) { throw "tsm.ico not found at $shipped" }
+Copy-Item -Force $shipped $ico
 
 # 2. Windows Terminal profile (a fragment: WT merges it, the user's settings.json is untouched).
 $tsmCmd = if ($TsmDir -and (Test-Path (Join-Path $TsmDir "tsm.cmd"))) { Join-Path $TsmDir "tsm.cmd" } else { (Get-Command tsm.cmd -ErrorAction SilentlyContinue).Source }

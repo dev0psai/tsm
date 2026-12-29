@@ -16,9 +16,12 @@ const AGENT_DIR = join(HOME, ".pi", "agent");
 function findTimAgent() {
   if (process.env.TSM_TA || process.env.TSM_TIM_AGENT) return process.env.TSM_TA || process.env.TSM_TIM_AGENT;
   for (const d of (process.env.PATH || process.env.Path || "").split(delimiter).concat(["/opt/homebrew/bin", "/usr/local/bin"])) {
-    // Windows: npm's ta.cmd / tim-agent.cmd shims sit next to node_modules\tim-agent\dist\cli.js
-    // (the npm package keeps its name).
-    if (process.platform === "win32") { const js = join(d, "node_modules", "tim-agent", "dist", "cli.js"); if (existsSync(js)) return js; continue; }
+    // Windows: npm's ta.cmd shim sits next to the package folder: node_modules\ta (the npm
+    // package is "ta" from ta 0.8.81), or node_modules\tim-agent (older ta).
+    if (process.platform === "win32") {
+      for (const pkg of ["ta", "tim-agent"]) { const js = join(d, "node_modules", pkg, "dist", "cli.js"); if (existsSync(js)) return js; }
+      continue;
+    }
     // ta, else tim-agent (ta before the rename). Homebrew's ta is a launcher script, not a link
     // to cli.js: read the cli.js path out of it.
     for (const n of ["ta", "tim-agent"]) {
