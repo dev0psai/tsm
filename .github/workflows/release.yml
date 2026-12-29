@@ -2,9 +2,9 @@ name: release
 
 # Same cycle as tim-agent: bump package.json "version", commit, push a tag
 # vX.Y.Z. This publishes a GitHub Release (npm tarball + .sha256 + Windows installer)
-# and updates the public tap dev0psai/homebrew-tsm, which is how hosts install it:
+# and points the tap dev0psai/homebrew-tsm's formula at its tarball. Hosts install with:
 #   macOS:   brew install dev0psai/tsm/tsm
-#   Windows: winget install tsm (or tsm-X.Y.Z-setup.exe from the tap)
+#   Windows: winget install tsm (or tsm-X.Y.Z-setup.exe from this repo's releases)
 # and update it: tsm update (menu → update tsm).
 on:
   push:
@@ -232,7 +232,7 @@ jobs:
           [ "$want" = "$got" ] || { echo "::error::node-pty $got, shrinkwrap pins $want"; exit 1; }
           tsm --version | grep -q "^tsm ${{ needs.verify.outputs.version }}"
           sha256sum "$f" > "$f.sha256"
-      - name: security check of the tarball (it is public through the dev0psai/homebrew-tsm tap)
+      - name: security check of the tarball (a public release asset)
         env:
           PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
         run: |
@@ -300,40 +300,39 @@ jobs:
             pre=""; case "$TAG" in v0.*) pre="--prerelease";; esac
             gh release create "$TAG" $files --title "tsm $TAG" --notes-file notes.md $pre
           fi
-      # The public tap: brew installs from it (the source repo is private), and Windows
-      # updates and winget take the installer from it. Deploy key: write access to the tap only.
-      - name: brew tap + Windows installer -> dev0psai/homebrew-tsm
+      # The tap holds only the formula: its url is this release's tarball (public repo), so
+      # brew downloads from the release. Deploy key: write access to the tap only.
+      - name: brew formula -> dev0psai/homebrew-tsm
         env:
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: |
           set -euo pipefail
           if [ -z "${TAP_DEPLOY_KEY:-}" ]; then echo "::warning::TAP_DEPLOY_KEY not set; tap not updated"; exit 0; fi
           v=${{ needs.verify.outputs.version }}
-          f=tsm-$v.tgz; setup=tsm-$v-setup.exe
+          f=tsm-$v.tgz
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/v$v/$f"
+          # What brew will download: the published asset, checked against the release's sha256.
+          sha=$(cut -d' ' -f1 "$f.sha256")
+          curl -sSfL --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/$f" "$url"
+          echo "$sha  $RUNNER_TEMP/$f" | sha256sum -c -
           key="$RUNNER_TEMP/tap_key"; printf '%s\n' "$TAP_DEPLOY_KEY" > "$key"; chmod 600 "$key"
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           tap="$RUNNER_TEMP/tap"; rm -rf "$tap"
           git clone -q git@github.com:dev0psai/homebrew-tsm.git "$tap"
-          mkdir -p "$tap/windows"
-          # sha256 files name the file alone (brew, Get-FileHash and sha256sum -c all read that).
-          cp "$f" "$tap/"; sha=$(cut -d' ' -f1 "$f.sha256"); echo "$sha  $f" > "$tap/$f.sha256"
-          cp "$setup" "$setup.sha256" "$tap/windows/"
-          sed -i -E \
-            -e "s#^  url \".*\"#  url \"https://raw.githubusercontent.com/dev0psai/homebrew-tsm/main/$f\"#" \
-            -e "s#^  sha256 \".*\"#  sha256 \"$sha\"#" \
-            "$tap/Formula/tsm.rb"
-          grep -q "main/$f\"" "$tap/Formula/tsm.rb"
+          sed -i -E -e "s#^  url \".*\"#  url \"$url\"#" -e "s#^  sha256 \".*\"#  sha256 \"$sha\"#" "$tap/Formula/tsm.rb"
+          grep -q "url \"$url\"" "$tap/Formula/tsm.rb"
           grep -q "sha256 \"$sha\"" "$tap/Formula/tsm.rb"
-          # Keep the last 3 of each: older ones only bloat the tap.
-          (cd "$tap" && ls tsm-*.tgz | sort -V | head -n -3 | while read -r old; do git rm -q "$old" "$old.sha256"; done)
-          (cd "$tap/windows" && ls tsm-*-setup.exe | sort -V | head -n -3 | while read -r old; do git rm -q "$old" "$old.sha256"; done)
+          # TRANSITION (0.5.64 only; remove after): tsm <= 0.5.63 on Windows downloads its update
+          # from the tap's windows/ folder. One copy there lets those installs reach 0.5.64, which
+          # reads this repo's releases.
+          if [ "$v" = 0.5.64 ]; then
+            mkdir -p "$tap/windows"; rm -f "$tap"/windows/*
+            cp "tsm-$v-setup.exe" "tsm-$v-setup.exe.sha256" "$tap/windows/"
+          fi
           cd "$tap"
           git add -A
-          if git diff --cached --quiet; then echo "tap already at $v"; git tag -f "v$v" && git push -q -f origin "v$v"; rm -f "$key"; exit 0; fi
+          if git diff --cached --quiet; then echo "tap already at $v"; rm -f "$key"; exit 0; fi
           git -c user.name="tsm release" -c user.email="actions@github.com" commit -qm "tsm $v"
           git push -q origin HEAD:main
-          # The tag makes the tap's own workflow publish a GitHub Release with the installer:
-          # a download URL that stays (winget points at it; main keeps only the last 3).
-          git tag -f "v$v" && git push -q -f origin "v$v"
           rm -f "$key"
           echo "tap updated to $v"

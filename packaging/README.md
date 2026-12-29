@@ -6,7 +6,7 @@ Every release (tag `vX.Y.Z`, `.github/workflows/release.yml`) publishes:
 |---|---|
 | `tsm-X.Y.Z.tgz` + `.sha256` | the npm package (with `npm-shrinkwrap.json`): brew, old npm installs |
 | `tsm-X.Y.Z-setup.exe` + `.sha256` | Windows installer (NSIS, `tsm.nsi`) |
-| commit + tag `vX.Y.Z` to `dev0psai/homebrew-tsm` | Homebrew tap; the tap's workflow makes a GitHub Release with the installer (permanent URL for winget) |
+| commit to `dev0psai/homebrew-tsm` | the tap's formula: `url` = this release's `tsm-X.Y.Z.tgz`, its `sha256` (the tap holds only Formula, README, img) |
 
 - Homebrew: `brew install dev0psai/tsm/tsm`. The formula lives in the tap; the release only rewrites its `url` / `sha256`.
 - winget: `DevOpsAI.tsm`, moniker `tsm` (`winget/`). New versions: see `winget/README.md`.

@@ -2,8 +2,8 @@
 //   - a version is package.json "version"; a release is a GitHub Release vX.Y.Z
 //     of dev0psai/tsm with tsm-X.Y.Z.tgz + .sha256 (published by
 //     .github/workflows/release.yml when a tag is pushed);
-//   - the latest tag comes from `gh api` (private repo: the host's gh login),
-//     then GH_TOKEN / GITHUB_TOKEN over https; failures are silent;
+//   - the latest tag comes from the tap's formula, then `gh api`, then the
+//     public API over https (GH_TOKEN / GITHUB_TOKEN if set); failures are silent;
 //   - the answer (a failed lookup too) is cached 1 hour in ~/.cache/tsm/update.json,
 //     shared by the server, the CLI and every machine user on the host;
 //   - update = gh release download + sha256 check + npm i -g into every tsm
@@ -266,7 +266,7 @@ export function cleanupBrew(log = () => { }, cur = runningInstall()) {
 
 /**
  * Windows installer install (winget / setup.exe): download the new tsm-X.Y.Z-setup.exe from
- * the public tap and check it against its .sha256. The update helper runs it after the
+ * the release (public repo) and check it against its .sha256. The update helper runs it after the
  * server exited (node-pty's conpty.node is locked while the server runs).
  * Returns { to, setup } or undefined when up to date.
  */
@@ -276,7 +276,7 @@ export async function downloadSetup(current = VERSION, o = {}) {
   if (!tag) throw new Error(`could not find the latest tsm release (${TAP})`);
   const to = tag.replace(/^v/, "");
   if (compareVersions(to, current) <= 0 && !o.force) return undefined;
-  const name = `tsm-${to}-setup.exe`, base = `https://raw.githubusercontent.com/${TAP}/main/windows/`;
+  const name = `tsm-${to}-setup.exe`, base = `https://github.com/${REPO}/releases/download/v${to}/`;
   log(`downloading ${name}…`);
   const get = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(120_000) }); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
   const exe = await get(base + name);

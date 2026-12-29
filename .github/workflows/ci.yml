@@ -33,7 +33,7 @@ jobs:
           node-version: 24
           cache: npm
       - name: what would ship (npm pack) is clean
-        # Same check as the release gate: the tarball is public through the dev0psai/homebrew-tsm tap.
+        # Same check as the release gate: the tarball is a public release asset.
         env:
           PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
         run: |

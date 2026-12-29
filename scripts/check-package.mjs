@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Release gate: what ships (the npm tarball, public through the dev0psai/homebrew-tsm tap) must
+// Release gate: what ships (the npm tarball, a public release asset brew installs) must
 // hold no secrets and nothing private. Run on an unpacked tarball:
 //   node scripts/check-package.mjs <dir with package/>
 // Checks:

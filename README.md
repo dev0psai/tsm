@@ -25,7 +25,7 @@ tsm                                # start (or attach)
 
 ```
 brew install dev0psai/tsm/tsm      # macOS (Homebrew)
-winget install tsm                 # Windows (package DevOpsAI.tsm); or tsm-X.Y.Z-setup.exe from github.com/dev0psai/homebrew-tsm/releases
+winget install tsm                 # Windows (package DevOpsAI.tsm); or tsm-X.Y.Z-setup.exe from github.com/dev0psai/tsm/releases
 ```
 
 - **macOS:** Homebrew installs the release with its node, plus the prebuilt native CLI. `tsm-node` runs the Node CLI directly.
