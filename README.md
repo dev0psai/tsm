@@ -139,6 +139,15 @@ tsm completion fish > ~/.config/fish/completions/tsm.fish
 ```
 Completes commands, subcommands and options, and live names: pane ids (with state and name), spaces, machines, named sessions, profiles. Names come from the running server and never start one.
 
+## After a reboot
+
+```
+tsm integration install login     # start tsm at login (macOS LaunchAgent, Windows Startup folder)
+```
+- At login tsm starts by itself and brings every agent back on its session; open `tsm` whenever you like.
+- A shutdown ends the agents before tsm: such an agent (killed by a signal, or on Windows by the shutdown's exit codes) keeps its pane and resume command instead of becoming a shell, so it comes back. An agent you quit (`/quit`) still turns into a shell, as before.
+- `tsm start-server` starts the server without attaching (what the login item runs). `tsm integration uninstall login` removes the item.
+
 ## Restarting without stopping agents
 ```
 tsm restart                 # new server code, every pane keeps running (live handoff)

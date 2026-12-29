@@ -2291,3 +2291,9 @@ test("ta (renamed from tim-agent in ta 0.8.75): default profile starts ta, or ti
     } finally { t("stop"); rmSync(T, { recursive: true, force: true }); }
   }
 });
+
+test("reboot: an agent killed from outside keeps its pane and resume command (comes back on the next start); one that quits still becomes a shell", () => {
+  if (process.platform === "win32") return;
+  const r = spawnSync(process.execPath, [join(root, "test/reboot-resume.mjs")], { encoding: "utf8", timeout: 120000, env: { ...process.env, TSM_PANE: "" } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});

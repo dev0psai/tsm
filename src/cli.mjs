@@ -468,7 +468,8 @@ async function main() {
     const { INTEGRATIONS } = await import("./integrations.mjs");
     const o2 = parse(rest);
     const [sub = "status", which = "all"] = o2._;
-    const names = which === "all" ? Object.keys(INTEGRATIONS) : [which];
+    // "all" for install: the agent hooks and the skill; the login item only when named (it starts tsm at boot).
+    const names = which === "all" ? Object.keys(INTEGRATIONS).filter((n) => sub === "status" || sub === "ls" || n !== "login") : [which];
     for (const n of names) if (!INTEGRATIONS[n]) throw new Error(`no integration ${n} (have: ${Object.keys(INTEGRATIONS).join(", ")})`);
     if (sub === "status" || sub === "ls") {
       for (const n of names) {
@@ -481,7 +482,7 @@ async function main() {
     }
     if (sub === "install") { for (const n of names) { console.log(`${n}:`); for (const l of INTEGRATIONS[n].install()) console.log(`  ${l}`); } return; }
     if (sub === "uninstall" || sub === "remove") { if (which === "all") throw new Error("uninstall one at a time: tsm integration uninstall pi|claude|skill"); for (const l of INTEGRATIONS[which].uninstall()) console.log(l); return; }
-    throw new Error("usage: tsm integration [status|install|uninstall] [pi|claude|skill|all]");
+    throw new Error("usage: tsm integration [status|install|uninstall] [pi|claude|skill|login|all]");
   }
   if (cmd === "logs" || cmd === "log") {
     // tsm logs [server|client|cli] [-n lines] [-f]: the support logs (all three by default).
@@ -539,6 +540,14 @@ async function main() {
     const r = await call("tsm.ping"); return console.log(`running pid ${r.pid}, ${r.panes} panes, ${remoteName() ? `on ${remoteName()} (over ssh)` : `socket ${SOCK}`}`);
   }
   if (cmd === "server") { const { start } = await import("./server.mjs"); return start(); }
+  if (cmd === "start-server") {
+    // Start the server if it is not running, then return (login item, scripts). The server
+    // restores the saved spaces and resumes every agent on its session.
+    const was = await alive();
+    await ensureServer();
+    const p = await call("tsm.ping", {}, 10000);
+    return console.log(was ? `tsm already running (pid ${p.pid}, ${p.panes} panes)` : `tsm started (pid ${p.pid}, ${p.panes} panes)`);
+  }
   await ensureServer();
   switch (cmd) {
     case "attach": case "a": {

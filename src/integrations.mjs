@@ -22,6 +22,16 @@ const CLAUDE_DIR = () => process.env.CLAUDE_CONFIG_DIR || join(home(), ".claude"
 const CLAUDE_CMD = (f) => `sh '${f}'`;
 const CLAUDE_MATCHER = "^(startup|resume|clear|compact|fork)$";
 
+const LOGIN_VERSION = 1;
+/** The tsm command for the login item: the one on PATH now (brew's, or a checkout), resolved to a file. */
+function loginTsm() {
+  for (const d of (process.env.PATH || "").split(":").concat(["/opt/homebrew/bin", "/usr/local/bin"])) {
+    const f = join(d, "tsm");
+    if (d && existsSync(f)) return f;
+  }
+  return "/opt/homebrew/bin/tsm";
+}
+
 export const INTEGRATIONS = {
   pi: {
     what: "pi: working / blocked / idle + session file for each pane",
@@ -103,6 +113,42 @@ export const INTEGRATIONS = {
       if (existsSync(this.file())) { unlinkSync(this.file()); out.push(`removed ${this.file()}`); }
       return out;
     },
+  },
+  login: {
+    what: "start tsm at login, so after a reboot the agents come back on their sessions (macOS LaunchAgent / Windows Startup folder)",
+    file: () => process.platform === "win32"
+      ? join(process.env.APPDATA || join(home(), "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "tsm-server.cmd")
+      : join(home(), "Library", "LaunchAgents", "dev.tsm.server.plist"),
+    status() { return { installed: existsSync(this.file()), version: versionOf(this.file()), latest: LOGIN_VERSION, herdr: false }; },
+    install() {
+      mkdirSync(dirname(this.file()), { recursive: true });
+      backup(this.file());
+      if (process.platform === "win32") {
+        // `tsm status` starts nothing; `tsm start-server` starts the server hidden (WMI, as tsm does) and
+        // returns. The command runs from the Startup folder at logon, in the user's desktop session.
+        writeFileSync(this.file(), `@echo off\r\nrem TSM_INTEGRATION_VERSION=${LOGIN_VERSION}\r\nrem tsm: start the server at logon (agents resume on their sessions). Remove this file to stop.\r\nstart "" /min cmd /c tsm start-server\r\n`);
+        return [`wrote ${this.file()}`, "at the next logon tsm starts and resumes the agents"];
+      }
+      if (process.platform !== "darwin") throw new Error("login start: macOS and Windows (Linux: a systemd user unit running `tsm start-server`)");
+      const tsmBin = loginTsm();
+      const path = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", join(home(), ".local", "bin")].join(":");
+      writeFileSync(this.file(), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- TSM_INTEGRATION_VERSION=${LOGIN_VERSION}: tsm starts at login and resumes the agents (tsm integration uninstall login) -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.tsm.server</string>
+  <key>ProgramArguments</key><array><string>${tsmBin}</string><string>start-server</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${path}</string></dict>
+  <key>StandardOutPath</key><string>${join(home(), ".tsm", "login.log")}</string>
+  <key>StandardErrorPath</key><string>${join(home(), ".tsm", "login.log")}</string>
+</dict>
+</plist>
+`);
+      return [`wrote ${this.file()}`, "at the next login tsm starts and resumes the agents (launchd runs it once; the server then runs on its own)"];
+    },
+    uninstall() { const out = []; if (existsSync(this.file())) { unlinkSync(this.file()); out.push(`removed ${this.file()}`); } return out; },
   },
   skill: {
     what: "agent skill: tells ta / pi how to drive tsm (~/.agents/skills/tsm/SKILL.md)",

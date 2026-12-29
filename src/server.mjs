@@ -835,9 +835,20 @@ function spawnInto(p, adopted) {
     for (const c of clients) if (shown(c, p.id)) c.out(FRAME.O, Buffer.concat([Buffer.from(p.id + "\0"), Buffer.from(d, "utf8")]));
     for (const c of observers.get(p.id) || []) observeLine(c, { type: "output", data: d });
   });
-  proc.onExit(({ exitCode }) => {
+  proc.onExit(({ exitCode, signal }) => {
     p.exitCode = exitCode; p.pty = null;
-    log("exit", p.id, exitCode);
+    log("exit", p.id, exitCode, signal ? `signal ${signal}` : "");
+    // Killed from outside (system shutdown or logoff, console closed, a signal) while the
+    // agent had a session to resume: not a quit. Keep the pane as it is, with its resume
+    // command, so the next server start brings the agent back. (a Windows reboot, 2026-12-28:
+    // Windows ended the agents first, each became a shell, and the state saved at shutdown
+    // was three PowerShells with nothing to resume.)
+    if (!p.isShell && !p.killing && p.resumeArgv?.length && !p.released && killedFromOutside(exitCode, signal)) {
+      p.state = "exited"; p.changed = Date.now();
+      log("agent killed from outside", p.id, "(kept for resume)");
+      saveSoon();
+      return;
+    }
     p.state = "exited"; p.changed = Date.now();
     emit("pane.exited", { pane_id: p.id, workspace_id: p.ws, exit_code: exitCode }, p);
     runHook(p);
@@ -986,6 +997,21 @@ function pollGit() {
 function isShellArgv(argv) {
   const b = basename(String(argv?.[0] || ""));
   return /^-?(zsh|bash|sh|fish|dash|ksh|tcsh|csh|nu|xonsh)$/.test(b) || /^(powershell|pwsh|cmd)(\.exe)?$/i.test(b) || (b === "env" && isShellArgv(argv.slice(1)));
+}
+/**
+ * Did the system end this process (shutdown, logoff, console closed, a kill signal), as
+ * opposed to the program exiting by itself? Windows: the NTSTATUS exit codes for that.
+ * Unix: a terminating signal.
+ */
+function killedFromOutside(exitCode, signal) {
+  if (PLAT.IS_WIN) {
+    const c = (exitCode >>> 0);
+    // 0x40010004 DBG_TERMINATE_PROCESS (system shutdown / TerminateProcess by the session),
+    // 0xC000013A STATUS_CONTROL_C_EXIT (console closed / Ctrl+Break),
+    // 0xC0000142 STATUS_DLL_INIT_FAILED (a process started while the session is shutting down).
+    return c === 0x40010004 || c === 0xC000013A || c === 0xC0000142;
+  }
+  return !!signal && ["SIGTERM", "SIGHUP", "SIGKILL"].includes(typeof signal === "number" ? ({ 15: "SIGTERM", 1: "SIGHUP", 9: "SIGKILL" })[signal] : signal);
 }
 /** Replace an exited agent with a login shell in the same pane, folder and tab. */
 function toShell(p, exitCode) {
