@@ -34,7 +34,7 @@ const ADOPT = (() => { const i = process.argv.indexOf("--adopt"); return i > 0 ?
 
 let config = loadConfig();
 // ---------- version / update (ta's release cycle, src/update.mjs) ----------
-// The version is package.json's. A newer GitHub Release of bikboy/tsm =
+// The version is package.json's. A newer GitHub Release of dev0psai/tsm =
 // "update available" (checked at start and hourly, cached 1 h per host);
 // clients show it in the menu and the footer. Update = install the release
 // tarball into every npm install of tsm, then the live restart.

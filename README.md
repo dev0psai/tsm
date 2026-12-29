@@ -279,7 +279,7 @@ tsm machine ls | status | remove <name>
 tsm msg p12 "migrations done"            # a pane here
 tsm msg win-pc:p16 "pictures look fine"    # a pane on a saved machine (or any ssh host)
 tsm msg win-pc:poe2 "…"                    # a space by name: its agent pane (pane ids change when a pane is reopened)
-tsm msg laptop:p249 - < report.md    # text from stdin
+tsm msg laptop:p12 - < report.md     # text from stdin
 tsm inbox [p12 | win-pc:p16]               # what a pane received (default: this pane)
 ```
 - The receiver gets `[message from <machine> <pane> (<space>)] <text>`, so it's clear who it came from. The sender is filled in automatically.

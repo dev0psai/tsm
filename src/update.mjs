@@ -1,6 +1,6 @@
 // Release check + self-update, ta's cycle (src/update.ts, src/selfupdate.ts):
 //   - a version is package.json "version"; a release is a GitHub Release vX.Y.Z
-//     of bikboy/tsm with tsm-X.Y.Z.tgz + .sha256 (published by
+//     of dev0psai/tsm with tsm-X.Y.Z.tgz + .sha256 (published by
 //     .github/workflows/release.yml when a tag is pushed);
 //   - the latest tag comes from `gh api` (private repo: the host's gh login),
 //     then GH_TOKEN / GITHUB_TOKEN over https; failures are silent;
@@ -19,7 +19,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { IS_WIN, modPath, exeNames } from "./platform.mjs";
 
-export const REPO = process.env.TSM_REPO || "bikboy/tsm";
+export const REPO = process.env.TSM_REPO || "dev0psai/tsm";
 /** The public tap (brew formula, release tarballs, Windows installer): no GitHub login needed. */
 export const TAP = process.env.TSM_TAP ?? "dev0psai/homebrew-tsm"; // TSM_TAP="": don't read the tap (tests)
 

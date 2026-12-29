@@ -84,8 +84,8 @@ To report back or hand something over to another agent (a result, "done, looks
 fine", a handoff note), use `tsm msg`, not `tsm send`:
 
 ```bash
-tsm msg p249 "pictures on win-pc look fine, 5 images, scrolling OK"   # pane on this machine
-tsm msg laptop:p249 "…"                       # pane on another machine (tsm machine ls)
+tsm msg p12 "pictures on win-pc look fine, 5 images, scrolling OK"    # pane on this machine
+tsm msg laptop:p12 "…"                        # pane on another machine (tsm machine ls)
 tsm msg win-pc:poe2 "…"                             # a space by name: its agent (stable when pane ids change)
 tsm msg win-pc:p16 - < notes.md                     # long text from stdin
 tsm inbox                                         # messages this pane received
