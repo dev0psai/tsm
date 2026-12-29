@@ -1,8 +1,8 @@
 // tsm colours from ta's theme, live.
 //
 // ta (called tim-agent before 0.8.75) picks its theme from TA_THEME / TIM_AGENT_THEME or
-// "theme" in its settings.json (~/.config/ta, or ~/.config/tim-agent for older ta): "tim"
-// (its own palette, the default), "pi" (whatever pi's settings.json says), "dark", "light",
+// "theme" in its settings.json (~/.config/ta, or ~/.config/tim-agent for older ta): "ta"
+// (its own palette, the default; "tim" before 0.8.78), "pi" (whatever pi's settings.json says), "dark", "light",
 // or a custom ~/.pi/agent/themes/<name>.json. We load the installed ta's own theme.js and
 // pi-tui colour code, so the colours (okhsl etc.) match exactly. Writing goes through ta's
 // saveUserSettings, the same call its /settings command makes.
@@ -123,7 +123,9 @@ export async function taTheme(env = process.env) {
 
 /** Theme names ta accepts: built-ins plus ~/.pi/agent/themes/*.json. */
 export function themeNames() {
-  const names = ["tim", "pi", "dark", "light"];
+  // "ta" is ta's own palette (called "tim" before ta 0.8.78; both are accepted). "pi" follows pi's
+  // theme: ta 0.8.78 dropped it from its own picker but still accepts it.
+  const names = ["ta", "pi", "dark", "light"];
   try {
     for (const f of readdirSync(join(AGENT_DIR, "themes"))) if (f.endsWith(".json")) names.push(f.slice(0, -5));
   } catch { }
@@ -135,15 +137,17 @@ export async function currentSetting(env = process.env) {
   const m = await loadTa();
   const forced = env.TA_THEME || env.TIM_AGENT_THEME;
   if (forced) return { name: forced, forcedByEnv: true };
-  return { name: m?.loadUserSettings(env).theme || "tim", forcedByEnv: false };
+  const name = m?.loadUserSettings(env).theme || "ta";
+  return { name: name === "tim" ? "ta" : name, forcedByEnv: false };
 }
 
 /** Save the theme in ta's settings (what its /settings → theme does). */
 export async function setTaTheme(name, env = process.env) {
   const m = await loadTa();
   if (!m) throw new Error("ta is not installed, cannot set its theme");
+  if (name === "tim") name = "ta";
   if (!themeNames().includes(name)) throw new Error(`unknown theme ${name} (have: ${themeNames().join(", ")})`);
-  m.saveUserSettings({ theme: name === "tim" ? undefined : name }, env);
+  m.saveUserSettings({ theme: name === "ta" ? undefined : name }, env); // ta's own palette is the default: no key
   return m.settingsPath(env);
 }
 

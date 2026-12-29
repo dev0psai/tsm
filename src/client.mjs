@@ -2232,7 +2232,7 @@ export async function attach(opts = {}) {
     const at = { ...lastClick };
     const cur = await currentSetting();
     const items = themeNames().map((n) => ({
-      label: n, hint: n === cur.name ? "current" : n === "tim" ? "ta" : n === "pi" ? "follow pi" : "",
+      label: n, hint: n === cur.name ? "current" : n === "ta" ? "ta's own" : n === "pi" ? "follow pi" : "",
       run: async () => {
         if (cur.forcedByEnv) return setFlash(`TA_THEME=${cur.name} is set; unset it to switch here`);
         await setTaTheme(n);   // ta setting; the watcher repaints this and every other tsm

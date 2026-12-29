@@ -929,7 +929,7 @@ test("an agent that quits leaves a shell in its pane (same folder); the shell's 
   assert.ok(!JSON.parse(tsm("ls", "--json").stdout).some((x) => x.id === k));
 });
 
-test("theme follows tim-agent's setting, and setting it here writes tim-agent's file", { skip: !process.env.PATH.split(":").some((d) => { try { return require("node:fs").existsSync(d + "/tim-agent"); } catch { return false; } }) && "tim-agent not installed" }, async () => {
+test("theme follows ta's setting, and setting it here writes ta's file", { skip: !process.env.PATH.split(":").some((d) => { try { return require("node:fs").existsSync(d + "/ta") || require("node:fs").existsSync(d + "/tim-agent"); } catch { return false; } }) && "tim-agent not installed" }, async () => {
   const settings = join(dir, "ta-settings.json");
   const env0 = { ...process.env, TIM_AGENT_SETTINGS: settings };
   const t = await import("../src/theme.mjs");
@@ -941,8 +941,14 @@ test("theme follows tim-agent's setting, and setting it here writes tim-agent's 
   await t.setTaTheme("dark", env0);
   assert.equal(JSON.parse(require("node:fs").readFileSync(settings, "utf8")).theme, "dark");
   assert.notEqual((await t.taTheme(env0)).colors.accent, light.colors.accent);
-  await t.setTaTheme("tim", env0);
-  assert.equal(JSON.parse(require("node:fs").readFileSync(settings, "utf8")).theme, undefined); // tim = default, key removed
+  await t.setTaTheme("ta", env0);
+  assert.equal(JSON.parse(require("node:fs").readFileSync(settings, "utf8")).theme, undefined); // ta = default, key removed
+  assert.equal((await t.currentSetting(env0)).name, "ta");
+  // "tim" (ta's palette before ta 0.8.78) is still read and written as ta's default.
+  writeFileSync(settings, JSON.stringify({ theme: "tim" }));
+  assert.equal((await t.currentSetting(env0)).name, "ta");
+  await t.setTaTheme("dark", env0); await t.setTaTheme("tim", env0);
+  assert.equal(JSON.parse(require("node:fs").readFileSync(settings, "utf8")).theme, undefined);
   await assert.rejects(t.setTaTheme("nope", env0), /unknown theme/);
 });
 
