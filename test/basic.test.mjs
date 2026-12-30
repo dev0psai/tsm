@@ -2013,6 +2013,24 @@ test("remote boxes: seal/open round trip, tamper and wrong key rejected", async 
   assert.throws(() => open(k, raw.toString("base64url")));
   assert.throws(() => open(randomBytes(32), box));
 });
+test("tsm.seen: a finished turn seen elsewhere (the phone opened its chat) turns done -> idle; no-op otherwise", async () => {
+  const a = tsm("new", "-d", "-n", "seen-a", "--", "sleep", "120").stdout.trim();
+  await rpc("pane.report_agent", { pane_id: a, agent: "fake", state: "working" });
+  await rpc("pane.report_agent", { pane_id: a, agent: "fake", state: "idle" });
+  let st = "";
+  for (let k = 0; k < 30 && st !== "done"; k++) { await new Promise((r) => setTimeout(r, 100)); st = JSON.parse(tsm("get", a, "--json").stdout).state; }
+  assert.equal(st, "done", "finished unseen");
+  const before = JSON.parse(tsm("get", a, "--json").stdout).changed;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(await rpc("tsm.seen", { pane: a }), { seen: true, state: "idle" });
+  const after = JSON.parse(tsm("get", a, "--json").stdout);
+  assert.equal(after.state, "idle");
+  assert.ok(after.changed > before, "changed moves to now (sorted sidebar: top of OLDER)");
+  assert.deepEqual(await rpc("tsm.seen", { pane: a }), { seen: false, state: "idle" }, "not done: no-op");
+  await assert.rejects(rpc("tsm.seen", { pane: "p99999" }));
+  tsm("kill", a);
+});
+
 test("agent history: injected context blocks are not shown as the user's text", async () => {
   const s = readFileSync(join(root, "src/server.mjs"), "utf8");
   const m = /function stripInjected\(t\) \{([\s\S]*?)\n\}/.exec(s);

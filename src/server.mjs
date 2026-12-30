@@ -1545,6 +1545,17 @@ async function sendWhenReady(p, prompt) {
 
 async function api(method, a = {}, client) {
   switch (method) {
+    case "tsm.seen": {
+      // Someone looked at the pane outside a window (the phone opened its chat): a finished
+      // turn counts as seen, as focusing it in a window does (done -> idle, changed = now).
+      const p = findPane(a.pane); if (!p) throw new Error(`no pane ${a.pane}`);
+      if (p.state !== "done") return { seen: false, state: p.state };
+      p.state = "idle"; p.changed = Date.now();
+      log("state", p.id, "done -> idle (seen)", a.by || "");
+      emit("pane.agent_status_changed", statusData(p), p); // phones and event subscribers update too
+      broadcast(); saveSoon();
+      return { seen: true, state: p.state };
+    }
     case "tsm.ping": {
       const m = process.memoryUsage();
       if (a.gc && typeof globalThis.gc === "function") globalThis.gc(); // TSM_NODE_FLAGS=--expose-gc: measure what is kept, not garbage
