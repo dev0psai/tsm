@@ -309,7 +309,7 @@ export async function attach(opts = {}) {
       const fr = focusRect();
       if (mirror && (mirror.cols !== fr.w || mirror.rows !== fr.h)) mirror.resize(fr.w, fr.h);
       for (const r of view.rects) { const t = others.get(r.id); if (t && (t.cols !== r.w || t.rows !== r.h)) t.resize(r.w, r.h); }
-      prevRows = []; curReset(); markDirty();
+      prevRows = []; gfxShown = "\u0000"; curReset(); markDirty();
       return;
     }
     if (m.type === "panesnap") {
@@ -356,6 +356,7 @@ export async function attach(opts = {}) {
       }
       scroll = false;
       prevRows = [];
+      gfxShown = "\u0000"; // another pane's pictures are on the terminal: delete them, place ours
       curReset();
       markDirty();
       return;
@@ -1728,6 +1729,11 @@ export async function attach(opts = {}) {
   function onTermFocus(on) {
     if (on === termFocused) return;
     termFocused = on;
+    // herdr's ui.redraw_on_focus_gained (default on): back at the window, paint our own
+    // surface again from the mirrors - no program is asked to redraw. A terminal or the
+    // OS may have left stale pixels there while we were away (a display change, a tab
+    // switch); repainting all rows and placing the pictures again clears them.
+    if (on) { prevRows = []; gfxShown = "\u0000"; markDirty(); }
     // Back at the window: notices that came while you were away start their time now.
     if (on && toasts.length) { const n = Date.now(); for (const t of toasts) t.at = n; scheduleToasts(); markDirty(); }
     send(FRAME.J, { method: "visible", visible: on });
