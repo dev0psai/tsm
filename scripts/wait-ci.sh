@@ -15,13 +15,16 @@ sha=${1:?usage: wait-ci.sh <sha>}
 wait_min=${WAIT_MIN:-90}; poll=${POLL_S:-60}
 deadline=$(( $(date +%s) + wait_min * 60 )); none_until=$(( $(date +%s) + 600 ))
 while :; do
-  run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&per_page=5" \
-    -q '.workflow_runs | sort_by(.created_at) | last | select(. != null) | "\(.id) \(.status) \(.conclusion) \(.run_attempt)"')
+  # Any ci run on the commit, newest first: a run restarted with `gh workflow run ci.yml` (after
+  # macOS starved 4 times) has the workflow_dispatch event, and a push-only filter kept seeing
+  # the old failed one.
+  run=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$sha&per_page=20" \
+    -q '.workflow_runs[] | "\(.created_at) \(.id) \(.status) \(.conclusion) \(.run_attempt)"' | sort | tail -1)
   if [ -z "$run" ]; then
-    [ "$(date +%s)" -lt "$none_until" ] || { echo "::error::no ci run for $sha on a push (is the tagged commit on main?)"; exit 1; }
+    [ "$(date +%s)" -lt "$none_until" ] || { echo "::error::no ci run for $sha (is the tagged commit on main?)"; exit 1; }
     echo "no ci run for $sha yet"
   else
-    read -r id status conclusion attempt <<<"$run"
+    read -r _ id status conclusion attempt <<<"$run"
     echo "ci run $id attempt $attempt: $status ${conclusion:-}"
     if [ "$status" = completed ]; then
       [ "$conclusion" = success ] && { echo "ci passed on $sha"; exit 0; }
