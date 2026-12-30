@@ -104,6 +104,71 @@ export async function attach(opts = {}) {
   let stopTheme = null; // watchTheme's stop function (teardown on reattach)
   let prevRows = [];     // last emitted screen rows
   let dirty = true, frameTimer = null, lastFrame = 0;
+  // herdr's render rules (src/pane/cursor.rs, terminal.rs): a pane inside its own
+  // synchronized-output brackets (?2026h ... ?2026l) is not painted mid-frame (half-drawn
+  // TUI frames are what made agent windows jiggle), and the cursor waits to settle
+  // (20 ms; 100 ms for a jump, which is usually a redraw parking it) before it moves.
+  const CUR_SETTLE = 20, CUR_MAX_HOLD = 100;
+  let paintSynced = false, paintForce = false, syncFallback = null, cursorOn = false;
+  let curTimer = null;
+  const curSt = { settled: null, candidate: null, pendingSince: 0, candSince: 0, jump: false };
+  const sameCur = (a, b) => !!(a && b && a.x === b.x && a.y === b.y);
+  const curJump = (settled, c) => c.y !== settled.y || Math.abs(c.x - settled.x) > 2;
+  const curReset = () => { curSt.settled = curSt.candidate = null; curSt.pendingSince = curSt.candSince = 0; curSt.jump = false; };
+  /** New cursor state from the mirror (herdr: settle a step 20 ms; a jump or a hide up to 100 ms). */
+  function curStep(cur, hidden, now) {
+    const c = { x: cur.x, y: cur.y, visible: !hidden };
+    const hold = (s) => (s.jump || !s.candidate.visible ? CUR_MAX_HOLD : CUR_SETTLE);
+    if (curSt.candidate) {
+      const expired = now - curSt.candSince >= hold(curSt);
+      const settled = curSt.settled;
+      if (settled && settled.visible && c.visible && (curSt.candidate.visible || !expired) &&
+          (sameCur(settled, c) || (curSt.candidate.y !== settled.y && c.y === settled.y && !expired))) {
+        curSt.settled = c; curSt.candidate = null; curSt.pendingSince = curSt.candSince = 0; curSt.jump = false;
+        return { show: true, x: c.x, y: c.y, nextAt: 0 };
+      }
+      if (expired) { curSt.settled = curSt.candidate; curSt.candidate = null; curSt.pendingSince = curSt.candSince = 0; curSt.jump = false; }
+    }
+    if (!c.visible) {
+      if (curSt.candidate && !curSt.candidate.visible && sameCur(curSt.candidate, c)) return settledOut(now);
+      if (!curSt.candidate && curSt.settled && curSt.settled.visible && sameCur(curSt.settled, c)) {
+        curSt.candidate = c; curSt.pendingSince = curSt.candSince = now; curSt.jump = false;
+        return settledOut(now);
+      }
+      curSt.settled = c; curSt.candidate = null; curSt.pendingSince = curSt.candSince = 0; curSt.jump = false;
+      return { show: false, nextAt: 0 };
+    }
+    if (curSt.candidate && !curSt.candidate.visible) curSt.candidate = null;
+    if (!curSt.settled) { curSt.settled = c; return { show: true, x: c.x, y: c.y, nextAt: 0 }; }
+    if (curSt.settled.visible && sameCur(curSt.settled, c)) { curSt.settled = c; curSt.candidate = null; curSt.pendingSince = curSt.candSince = 0; return { show: true, x: c.x, y: c.y, nextAt: 0 }; }
+    if (!curSt.candidate) {
+      curSt.candidate = c; curSt.pendingSince = curSt.candSince = now; curSt.jump = curJump(curSt.settled, c);
+      return settledOut(now);
+    }
+    if (now - curSt.pendingSince >= CUR_MAX_HOLD) {
+      curSt.settled = c; curSt.candidate = null; curSt.pendingSince = curSt.candSince = 0; curSt.jump = false;
+      return { show: true, x: c.x, y: c.y, nextAt: 0 };
+    }
+    if (!sameCur(curSt.candidate, c)) { curSt.candSince = now; curSt.jump = curJump(curSt.settled, c); }
+    curSt.candidate = c;
+    return settledOut(now);
+  }
+  /** What to show while a candidate waits: the settled cursor (or hidden). */
+  function settledOut(now) {
+    const s = curSt.settled, hold = curSt.jump || (curSt.candidate && !curSt.candidate.visible) ? CUR_MAX_HOLD : CUR_SETTLE;
+    const nextAt = Math.min(curSt.candSince + hold, curSt.pendingSince + CUR_MAX_HOLD);
+    if (s && s.visible) return { show: true, x: s.x, y: s.y, nextAt };
+    const c = curSt.candidate || { x: 0, y: 0 };
+    return { show: false, nextAt };
+  }
+  /** Any visible pane in its synchronized-output bracket: don't paint until it closes. */
+  const inSync = (t) => !!(t && t.modes.synchronizedOutput);
+  function anyPaneSynced() {
+    if (inSync(mirror)) return true;
+    if (scratch && inSync(scratch.term)) return true;
+    if (split()) for (const r of view.rects) if (r.id !== focus && inSync(others.get(r.id))) return true;
+    return false;
+  }
   let gone = false; // this instance was torn down for a reattach (another attach() owns the terminal)
   let outerModes = {};
   let reqId = 1;
@@ -244,7 +309,7 @@ export async function attach(opts = {}) {
       const fr = focusRect();
       if (mirror && (mirror.cols !== fr.w || mirror.rows !== fr.h)) mirror.resize(fr.w, fr.h);
       for (const r of view.rects) { const t = others.get(r.id); if (t && (t.cols !== r.w || t.rows !== r.h)) t.resize(r.w, r.h); }
-      prevRows = []; markDirty();
+      prevRows = []; curReset(); markDirty();
       return;
     }
     if (m.type === "panesnap") {
@@ -291,6 +356,7 @@ export async function attach(opts = {}) {
       }
       scroll = false;
       prevRows = [];
+      curReset();
       markDirty();
       return;
     }
@@ -1412,6 +1478,25 @@ export async function attach(opts = {}) {
     if (gone || !dirty) return;
     dirty = false;
     lastFrame = Date.now();
+    // herdr: while a pane is mid-frame (?2026h ... ?2026l), render nothing; the parse of the
+    // closing ?2026l marks dirty again. A stuck bracket gets forced after 1 s, and the
+    // cursor is hidden meanwhile (herdr: no cursor while synchronized output is active).
+    paintSynced = anyPaneSynced();
+    if (paintSynced && !paintForce) {
+      dirty = true;
+      if (cursorOn) { out.write(`${ESC}[?25l`); cursorOn = false; }
+      // Safety net for a program that died mid-frame (herdr's VT also clears the mode on a
+      // resize): after 5 s the stuck mode is cleared and the screen painted anyway.
+      if (!syncFallback) syncFallback = setTimeout(() => {
+        syncFallback = null;
+        const ts = [mirror, scratch?.term, ...(split() ? view.rects.map((r) => others.get(r.id)) : [])];
+        for (const t of ts) if (inSync(t)) t.write(`${ESC}[?2026l`);
+        markDirty();
+      }, 5000);
+      return;
+    }
+    if (!paintSynced && syncFallback) { clearTimeout(syncFallback); syncFallback = null; }
+    paintForce = false;
     const h = paneRows(), sw = sideW(), px = paneX(), top = TOP(), full = rows - 1;
     hits = [];
     hitOx = px ? 0 : paneCols() + 1; hitOy = 0;
@@ -1486,11 +1571,17 @@ export async function attach(opts = {}) {
     if (rowsChanged) gfxShown = "\u0000";
     // Cursor
     let curPos = `${ESC}[?25l`;
+    cursorOn = false;
     if (!(overlay || popup || renaming || scroll || !mirror)) {
       const cur = mirror.cursor, hidden = mirror.modes.cursorHidden;
-      const fr = focusRect();
-      curPos = `${ESC}[${top + fr.y + cur.y + 1};${px + fr.x + cur.x + 1}H${hidden ? "" : `${ESC}[?25h`}`;
-    }
+      const fr = focusRect(), cs = curStep(cur, hidden, Date.now());
+      if (curTimer) { clearTimeout(curTimer); curTimer = null; }
+      if (cs.nextAt) { curTimer = setTimeout(() => { curTimer = null; markDirty(); }, Math.max(1, cs.nextAt - Date.now())); curTimer.unref?.(); }
+      if (cs.show) {
+        curPos = `${ESC}[${top + fr.y + cs.y + 1};${px + fr.x + cs.x + 1}H${ESC}[?25h`;
+        cursorOn = true;
+      } else if (cs.nextAt) curPos = `${ESC}[${top + fr.y + cur.y + 1};${px + fr.x + cur.x + 1}H`;
+    } else curReset();
     s += curPos;
     // Inline images: only when the wanted placement set changed (see gfxFrame).
     { const g = gfxFrame(); if (g) s += g + curPos; }
@@ -2783,7 +2874,8 @@ export async function attach(opts = {}) {
     process.removeListener("SIGHUP", onSigHup);
     process.removeListener("uncaughtException", onUncaught);
     try { stopTheme?.(); } catch { }
-    for (const t of [frameTimer, flashTimer, toastTimer]) clearTimeout(t);
+    for (const t of [frameTimer, flashTimer, toastTimer, syncFallback, curTimer]) clearTimeout(t);
+    syncFallback = curTimer = null; paintForce = false;
     frameTimer = null;
     try { sock.removeAllListeners("close"); sock.destroy(); } catch { }
   }

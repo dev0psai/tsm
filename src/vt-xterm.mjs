@@ -114,6 +114,7 @@ export function createVT({ cols, rows, scrollback = 200 }) {
         mouseEncoding: core?.coreMouseService?.activeEncoding || "DEFAULT",
         focusEvents: m.sendFocusMode, cursorHidden: !!core?.coreService?.isCursorHidden,
         altScreen: term.buffer.active === term.buffer.alternate,
+        synchronizedOutput: !!m.synchronizedOutputMode, // DEC 2026: ?2026h until ?2026l
       };
     },
     get cursor() { const b = active(); return { x: b.cursorX, y: b.cursorY }; },

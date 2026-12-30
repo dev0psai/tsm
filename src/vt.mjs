@@ -21,7 +21,8 @@
 //                                  of the normal screen (row = { cells(), wrapped })
 //   vt.modes                       { bracketedPaste, appCursorKeys, appKeypad,
 //                                    mouse: "none"|"x10"|"vt200"|"drag"|"any",
-//                                    mouseSgr, focusEvents, cursorHidden, altScreen }
+//                                    mouseSgr, focusEvents, cursorHidden, altScreen,
+//                                    synchronizedOutput (DEC 2026: ?2026h ... ?2026l) }
 //   vt.cursor                      { x, y }   (on screen)
 //   vt.length / vt.viewTop / vt.baseTop       buffer rows, first shown row, first screen row
 //   vt.line(y)                     row y of the active buffer: { text(trimRight), cells(), wrapped }

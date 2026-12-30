@@ -235,6 +235,27 @@ test("split view: attached client draws both panes; click focuses; typing goes t
   tsm("kill", a); tsm("kill", b);
 });
 
+test("synchronized output: the client does not paint a pane mid-frame (?2026h ... ?2026l), like herdr", () => {
+  // A TUI that clears the screen inside its synchronized bracket and takes a while to draw the
+  // new frame: the window must keep the old screen until ?2026l (no half-drawn frame).
+  const prog = join(dir, "sync-prog.mjs");
+  writeFileSync(prog, `process.stdout.write("BEFORE-FRAME\\n");
+setTimeout(() => { process.stdout.write("\\x1b[?2026h\\x1b[2J\\x1b[H\\x1b[31mHALF-FRAME\\n"); setTimeout(() => { process.stdout.write("\\x1b[H\\x1b[0mAFTER-FRAME\\n\\x1b[?2026l"); }, 4000); }, 1200);
+setTimeout(() => process.exit(0), 9000);
+`);
+  const a = tsm("new", "-d", "-n", "sync-a", "--", process.execPath, prog).stdout.trim();
+  assert.equal(tsm("wait-output", a, "^BEFORE-FRAME$", "--timeout", "15").status, 0, "first frame printed");
+  // drive.mjs attaches after 1.5 s; the bracket is open from 1.2 s to 5.2 s after the pane started.
+  const steps = [{ until: "BEFORE-FRAME", sleep: 700, show: "mid" }, { sleep: 4000, show: "closed" }];
+  const r = spawnSync(process.execPath, [join(root, "test/drive.mjs"), "a", a], { env: { ...env, STEPS: JSON.stringify(steps), COLS: "120", ROWS: "24" }, encoding: "utf8", timeout: 40000 });
+  const [mid, closed] = r.stdout.split(/^---- /m).slice(1);
+  assert.ok(mid && closed, "two screens shown:\n" + r.stdout.slice(0, 1500));
+  assert.match(mid, /BEFORE-FRAME/, "mid-frame screen still shows the old frame");
+  assert.doesNotMatch(mid, /HALF-FRAME|AFTER-FRAME/, "nothing of the open bracket is painted");
+  assert.match(closed, /AFTER-FRAME/, "after ?2026l the new frame is shown");
+  tsm("kill", a);
+});
+
 test("sidebar lists agents of every space, grouped; header click switches to current space only", () => {
   const a = mkdtempSync(join(tmpdir(), "tsm-alla-")), b = mkdtempSync(join(tmpdir(), "tsm-allb-"));
   const x = tsm("new", "-d", "-C", a, "-n", "ag-in-a", "--", "sleep", "60").stdout.trim();
