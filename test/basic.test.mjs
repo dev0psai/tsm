@@ -936,7 +936,7 @@ test("an agent that quits leaves a shell in its pane (same folder); the shell's 
 
 test("theme follows ta's setting, and setting it here writes ta's file", { skip: !process.env.PATH.split(":").some((d) => { try { return require("node:fs").existsSync(d + "/ta") || require("node:fs").existsSync(d + "/tim-agent"); } catch { return false; } }) && "tim-agent not installed" }, async () => {
   const settings = join(dir, "ta-settings.json");
-  const env0 = { ...process.env, TIM_AGENT_SETTINGS: settings };
+  const env0 = { ...process.env, TA_SETTINGS: settings, TIM_AGENT_SETTINGS: settings }; // ta 0.9 reads TA_SETTINGS; older ta, TIM_AGENT_SETTINGS
   const t = await import("../src/theme.mjs");
   writeFileSync(settings, JSON.stringify({ theme: "light" }));
   const light = await t.taTheme(env0);

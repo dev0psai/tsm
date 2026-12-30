@@ -10,6 +10,29 @@ winget install tsm                 # Windows (needs Node.js 22+)
 tsm                                # start (or attach)
 ```
 
+![tsm: the sidebar lists two projects, one agent working and one finished, next to the agent's pane](docs/img/tsm-demo.gif)
+
+## Quick start
+
+1. **Install** (above) and run `tsm`. The first time, press **Enter** on *new agent here*: an agent (`ta` by default) starts in the current folder, as its own *space*.
+2. **Start more work** without leaving the terminal:
+   - `C-\ c` — new agent in the pane area; `C-\ T` — new tab; `C-\ |` / `C-\ -` — split side by side / stacked.
+   - `C-\ w` — new space (one per project); `Alt-↑` / `Alt-↓` or a click in the sidebar switches; `C-\ g` jumps to any space, tab or pane.
+   - From any other terminal: `tsm new -C ~/code/my-app -n "fix tests"` starts an agent there and prints its pane (`p3`). `tsm new -- claude` runs anything else.
+3. **Watch the sidebar**: ● working (with elapsed time and what it is doing), ◆ needs you, ✓ finished, ○ idle or a plain shell. A finished agent in another space gets a ✓ and a click-to-open notice.
+4. **Detach and come back**: `C-\ d` leaves; `tsm` returns to the same panes, and the agents never stopped. Close the laptop, reboot (`tsm integration install login` starts tsm at login), restart tsm itself with `tsm restart`: panes and agents survive.
+5. **Drive it from scripts** (or let an agent drive it):
+   ```
+   tsm ls                                    # panes, states, folders
+   tsm send p3 "run the tests and fix what fails"
+   tsm wait p3 --timeout 600                 # until the agent finishes its turn
+   tsm capture p3 --lines 40                 # what is on the pane's screen
+   tsm msg p3 "the API is back"              # a labelled message to another pane
+   tsm --skill                               # a skill file that teaches an agent all of this
+   ```
+
+`C-\ ?` shows every key; `C-\ ,` opens settings (theme, sounds, profiles). The rest of this file covers each area in detail.
+
 ## What it does
 
 - **Persistent panes**: detach with `C-\ d`, close the terminal, come back with `tsm`. A restart (`tsm restart`) hands every pane over to the new server: agents keep running mid-turn.

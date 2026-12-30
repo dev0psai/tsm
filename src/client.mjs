@@ -823,7 +823,7 @@ export async function attach(opts = {}) {
       let sub;
       if (p.state === "blocked") sub = `${fg(T.blocked)}${fit(`   ${p.msg || "needs approval"}`, w)}`;
       else {
-        const bits = [p.displayAgent || p.agent || basename(p.argv?.[0] || "") || "shell"];
+        const bits = [p.displayAgent || (p.agent === "tim-agent" ? "ta" : p.agent) || basename(p.argv?.[0] || "") || "shell"];
         if (p.state === "parked") bits.push("not started · click to open");
         // What it is doing says more than which agent it is: the status replaces the agent name.
         else if (p.state === "working" && p.status) { bits[0] = p.status; bits.push(ago(p.changed)); }
@@ -1775,7 +1775,7 @@ export async function attach(opts = {}) {
       const W = wss.find((w) => w.id === p.ws);
       const who = paneLabelFor(p, next);
       addToast({ pane: p.id, kind: p.state, title: p.state === "blocked" ? `◆ ${who} needs you` : `✓ ${who} finished`,
-        body: p.state === "blocked" ? (p.msg || "approval or a question") : [W?.name !== who ? W?.name : "", p.agent].filter(Boolean).join(" · ") });
+        body: p.state === "blocked" ? (p.msg || "approval or a question") : [W?.name !== who ? W?.name : "", p.agent === "tim-agent" ? "ta" : p.agent].filter(Boolean).join(" · ") });
     }
     for (const t of toasts) if (t.pane && !next.some((p) => p.id === t.pane)) dropToast(t.pane);
   }
@@ -2602,7 +2602,7 @@ export async function attach(opts = {}) {
         if (multi) rows.push({ kind: "tab", id: t.id, label: `${t.name}`, detail: `in ${W.name} · ${t.panes.length} pane${t.panes.length === 1 ? "" : "s"}`, state: t.state, hay: [t.name, W.name].join(" ") });
         for (const p of ps.filter((q) => q.tab === t.id)) {
           const lab = paneLabel(p);
-          const det = [p.agent || basename(p.argv?.[0] || ""), p.cwd?.replace(process.env.HOME || "~", "~"), p.sessionId ? p.sessionId.slice(0, 8) : "", p.id].filter(Boolean).join(" · ");
+          const det = [(p.agent === "tim-agent" ? "ta" : p.agent) || basename(p.argv?.[0] || ""), p.cwd?.replace(process.env.HOME || "~", "~"), p.sessionId ? p.sessionId.slice(0, 8) : "", p.id].filter(Boolean).join(" · ");
           rows.push({ kind: "pane", id: p.id, label: lab, detail: `${W.name} · ${det}`, state: p.state, inTab: multi, hay: [lab, p.first, p.agent, p.cwd, p.sessionId, p.id, W.name, p.title].filter(Boolean).join(" ") });
         }
       }
