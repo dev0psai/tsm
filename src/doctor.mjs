@@ -21,7 +21,7 @@ const TYPES = {
   border: "string", gap: "number", mobileBelow: "number", relay: "string", hostName: "string", phoneProfile: "string", images: "string", scratchProfile: "string",
 };
 const SUB = {
-  sidebar: { width: "number", position: "string", agents: "string", git: "boolean" },
+  sidebar: { width: "number", position: "string", agents: "string", git: "boolean", sort: "string" },
   sound: { enabled: "boolean", done: "string", request: "string", volume: "number", agents: "object", focused: "boolean" },
   notify: { done: "boolean", blocked: "boolean" },
   toasts: { max: "number" },
@@ -105,6 +105,7 @@ export function checkConfig(file = CONFIG_FILE) {
   if (raw.mobileBelow != null && !(Number.isInteger(raw.mobileBelow) && raw.mobileBelow >= 0)) out.push({ level: "error", path: "mobileBelow", msg: "should be a whole number of columns (0 = off)" });
   if (raw.sidebar?.position && !["left", "right"].includes(raw.sidebar.position)) out.push({ level: "error", path: "sidebar.position", msg: 'should be "left" or "right"' });
   if (raw.sidebar?.agents && !["all", "space"].includes(raw.sidebar.agents)) out.push({ level: "error", path: "sidebar.agents", msg: 'should be "all" or "space"' });
+  if (raw.sidebar?.sort && !["state", "manual"].includes(raw.sidebar.sort)) out.push({ level: "error", path: "sidebar.sort", msg: 'should be "state" or "manual"' });
   if (raw.colors && !["ta", "own"].includes(raw.colors)) out.push({ level: "error", path: "colors", msg: 'should be "ta" or "own"' });
   return out;
 }

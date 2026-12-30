@@ -63,7 +63,7 @@ before(() => {
     { type: "session", version: 3, id: "bbbb2222-0000-0000-0000-000000000002", timestamp: "2026-12-02T00:00:00Z", cwd: "/tmp/other" },
     { type: "message", message: { role: "user", content: [{ type: "text", text: "write a terraform module" }] } },
   ]);
-  writeFileSync(env.TSM_CONFIG, JSON.stringify({ profiles: { fake: { argv: [process.execPath, fake], env: { FAKE_SESSION: join(sessions, "--tmp-proj--", "2026-12-01T00-00-00-000Z_aaaa1111-0000-0000-0000-000000000001.jsonl") } } }, defaultProfile: "fake", answers: { fake: { approve: ["y", "\r"], deny: ["n", "\r"] } } }));
+  writeFileSync(env.TSM_CONFIG, JSON.stringify({ profiles: { fake: { argv: [process.execPath, fake], env: { FAKE_SESSION: join(sessions, "--tmp-proj--", "2026-12-01T00-00-00-000Z_aaaa1111-0000-0000-0000-000000000001.jsonl") } } }, defaultProfile: "fake", answers: { fake: { approve: ["y", "\r"], deny: ["n", "\r"] } }, sidebar: { sort: "manual" } })); // UI tests click rows by position (manual order); the sorted order has its own test
 });
 
 after(() => {
@@ -254,6 +254,33 @@ setTimeout(() => process.exit(0), 9000);
   assert.doesNotMatch(mid, /HALF-FRAME|AFTER-FRAME/, "nothing of the open bracket is painted");
   assert.match(closed, /AFTER-FRAME/, "after ?2026l the new frame is shown");
   tsm("kill", a);
+});
+
+test("sidebar sorts spaces by state (working, done, older; newest first) unless sidebar.sort is manual", async () => {
+  const T = mkdtempSync(join(tmpdir(), "tsm-sort-"));
+  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "config.json"), TSM_PANE: "" };
+  writeFileSync(join(T, "config.json"), JSON.stringify({ autoStart: false, git: false, tabBar: false }));
+  const t = (...a) => spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 });
+  const call = (method, params) => new Promise((res, rej) => { const s = net.createConnection(e.TSM_SOCKET); let b = ""; s.on("data", (d) => { b += d; if (b.includes("\n")) { s.destroy(); res(JSON.parse(b)); } }); s.on("error", rej); s.write(JSON.stringify({ id: 1, method, params }) + "\n"); });
+  // Manual order: aaa-idle, bbb-done, ccc-work, ddd-done2 (created in that order).
+  const mk = (name) => { const w = t("ws", "new", name, "--no-pane", "-C", T).stdout.trim(); return t("new", "-w", w, "-d", "-n", name + "-p", "--", "sleep", "300").stdout.trim(); };
+  const pa = mk("aaa-idle"), pb = mk("bbb-done"), pc = mk("ccc-work"), pd = mk("ddd-done2");
+  const report = (p, state) => call("pane.report_agent", { pane_id: p, agent: "fake", state });
+  await report(pa, "idle"); await report(pb, "working"); await report(pd, "working"); await report(pc, "working");
+  await new Promise((r) => setTimeout(r, 50));
+  await report(pb, "idle");                         // bbb finishes (unseen -> done)
+  await new Promise((r) => setTimeout(r, 50));
+  await report(pd, "idle");                         // ddd finishes later: newest done
+  await new Promise((r) => setTimeout(r, 900));     // working -> idle needs 0.7 s to count
+  const shot = () => spawnSync(process.execPath, [join(root, "test/drive.mjs"), "a", pa], { env: { ...e, STEPS: JSON.stringify([{ sleep: 1500, show: "s" }]), COLS: "120", ROWS: "40" }, encoding: "utf8", timeout: 30000 }).stdout;
+  const order = (out) => out.split("\n").map((l) => l.slice(0, 31)).map((l) => (/(WORKING|DONE|OLDER)/.exec(l) || /(aaa-idle|bbb-done|ccc-work|ddd-done2)/.exec(l) || [])[1]).filter(Boolean).slice(0, 8);
+  const sorted = order(shot());
+  assert.deepEqual(sorted.slice(0, 7), ["WORKING", "ccc-work", "DONE", "ddd-done2", "bbb-done", "OLDER", "aaa-idle"], "sections and newest-first:\n" + sorted.join(" "));
+  // Off switch: the manual order, no dividers.
+  writeFileSync(join(T, "config.json"), JSON.stringify({ autoStart: false, git: false, tabBar: false, sidebar: { sort: "manual" } }));
+  const manual = order(shot());
+  assert.deepEqual(manual.slice(0, 4), ["aaa-idle", "bbb-done", "ccc-work", "ddd-done2"], "manual order:\n" + manual.join(" "));
+  t("stop"); rmSync(T, { recursive: true, force: true });
 });
 
 test("sidebar lists agents of every space, grouped; header click switches to current space only", () => {

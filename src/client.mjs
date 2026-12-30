@@ -739,6 +739,53 @@ export async function attach(opts = {}) {
   // "agents" for the focused workspace below, then " new … menu".
   // The space on screen: an empty space you clicked (pendingWs) wins over the focused pane's.
   const curWs = () => (pendingWs && wss.some((w) => w.id === pendingWs) ? pendingWs : null) || panes.find((p) => p.id === focus)?.ws || wss[0]?.id;
+  // ---- space order in the sidebar (config.sidebar.sort): "state" (default) = sections
+  // WORKING (working + blocked), DONE, OLDER (idle, exited, shells), newest state change
+  // first inside each (like the phone app; a pane's `changed`, not `activity`: agents
+  // redraw every few seconds). "manual" = the server's order (drag, tsm ws move).
+  // The server's order is never changed by this, so tsm ws move, drag in manual mode and
+  // anything that counts spaces keep their meaning. While a menu, a rename or a drag is
+  // open the order is frozen, so nothing jumps under the pointer.
+  const SECTIONS = ["working", "done", "older"];
+  const sectionOf = (st) => (st === "working" || st === "blocked" ? "working" : st === "done" ? "done" : "older");
+  const RANKED = { blocked: 0, working: 1, done: 2 };
+  const sortOn = () => (config.sidebar?.sort ?? "state") !== "manual";
+  let frozenOrder = null;
+  /** Spaces in display order: [{ ws, section }] (section null in manual mode). */
+  function spaceOrder() {
+    if (!sortOn()) { frozenOrder = null; return wss.map((x) => ({ ws: x, section: null })); }
+    const freeze = !!(popup || renaming || wsDrag || splitDrag || dragging);
+    if (freeze && frozenOrder) {
+      const byId = new Map(wss.map((x) => [x.id, x]));
+      const kept = frozenOrder.filter((o) => byId.has(o.ws.id)).map((o) => ({ ws: byId.get(o.ws.id), section: o.section }));
+      for (const x of wss) if (!kept.some((o) => o.ws.id === x.id)) kept.push({ ws: x, section: "older" });
+      return kept;
+    }
+    const info = wss.map((x, i) => {
+      const ps = panes.filter((p) => p.ws === x.id);
+      let best = null, t = 0;
+      for (const p of ps) {
+        const r = RANKED[p.state] ?? 3;
+        if (best === null || r < best) best = r;
+        t = Math.max(t, p.changed || 0);
+      }
+      const st = best === 0 ? "blocked" : best === 1 ? "working" : best === 2 ? "done" : "idle";
+      return { ws: x, section: sectionOf(st), t, i };
+    });
+    info.sort((a, b) => SECTIONS.indexOf(a.section) - SECTIONS.indexOf(b.section) || b.t - a.t || a.i - b.i);
+    frozenOrder = info.map(({ ws, section }) => ({ ws, section }));
+    return frozenOrder;
+  }
+  /** Rows of the spaces list: dividers ({ div }) between non-empty sections, then spaces ({ ws }). */
+  function spaceItems() {
+    const order = spaceOrder(), out = [];
+    let last;
+    for (const o of order) {
+      if (o.section && o.section !== last) { out.push({ div: o.section }); last = o.section; }
+      out.push({ ws: o.ws });
+    }
+    return out;
+  }
   function sidebarRows(h) {
     const w = sideW();
     const r = [];
@@ -753,12 +800,13 @@ export async function attach(opts = {}) {
     // Typing a new space's name: the box sits at the end of the list, where
     // the space will appear, and takes two of the area's rows.
     const adding = renaming?.id === "ws:new";
-    const spaceRows = Math.max(adding ? 0 : 1, Math.min(wss.length || 1, areaRows - (adding ? 2 : 0)));
-    const ci = Math.max(0, wss.findIndex((x) => x.id === cw));
-    const maxTop = Math.max(0, wss.length - spaceRows);
+    const items0 = spaceItems();
+    const spaceRows = Math.max(adding ? 0 : 1, Math.min(items0.length || 1, areaRows - (adding ? 2 : 0)));
+    const ci = Math.max(0, items0.findIndex((it) => it.ws?.id === cw));
+    const maxTop = Math.max(0, items0.length - spaceRows);
     // Wheel over the list scrolls it (spaceTop); otherwise follow the current space.
     const top = adding ? maxTop : spaceTop != null ? Math.min(spaceTop, maxTop) : Math.max(0, Math.min(ci - Math.floor(spaceRows / 2), maxTop));
-    spaceView = { y0: 1, rows: spaceRows, maxTop, top };
+    spaceView = { y0: 1, rows: spaceRows, maxTop, top, items: items0 };
     const counts = { blocked: 0, working: 0, done: 0 };
     for (const p of panes) if (counts[p.state] !== undefined) counts[p.state]++;
     const tally = [counts.blocked && `${fg(T.blocked)}◆${counts.blocked}`, counts.working && `${fg(T.working)}●${counts.working}`, counts.done && `${fg(T.done)}✓${counts.done}`].filter(Boolean).join(" ");
@@ -771,8 +819,16 @@ export async function attach(opts = {}) {
       for (let c = start; c < start + fw; c++) { const ch = chars[c] ?? " "; f += c === renaming.cur ? `\x1b[7m${ch}\x1b[27m` : ch; }
       return `${bg(T.selBg)} ${fg(T.accent)}${label} ${bg(T.barBg)}${fg(T.text)}\x1b[4m${f}\x1b[24m${bg(T.selBg)} `;
     };
-    for (let i = top; i < Math.min(wss.length, top + spaceRows); i++) {
-      const x = wss[i], sel = x.id === cw || x.id === wsDrag?.id;
+    for (let i = top; i < Math.min(items0.length, top + spaceRows); i++) {
+      const it = items0[i];
+      if (it.div) {
+        // A section divider: "WORKING ───", dim, not clickable.
+        const label = ` ${it.div.toUpperCase()} `;
+        r.push(`${bg(T.barBg)}${fg(T.dim)}${label}${fg(T.border)}${"─".repeat(Math.max(0, w - strWidth(label) - 1))} `);
+        hit(r.length - 1, 0, w, "noop");
+        continue;
+      }
+      const x = it.ws, sel = x.id === cw || x.id === wsDrag?.id;
       const y = r.length;
       if (renaming?.id === `ws:${x.id}`) { r.push(field(stateGlyph(x.state))); hit(y, NAME_X, w, `renamefield:ws:${x.id}`); continue; }
       const glyph = x.state === "empty" ? "·" : stateGlyph(x.state);
@@ -793,7 +849,8 @@ export async function attach(opts = {}) {
       }
       const right = gs + n;
       // A worktree space sits under its repo's space: indented, "⎇ branch" (herdr worktree groups).
-      const wt = x.worktree && wss.some((y) => y.id === x.worktree.parent);
+      // In sorted mode a worktree is only indented when its repo's space is the row above.
+      const wt = x.worktree && (sortOn() ? items0[i - 1]?.ws?.id === x.worktree.parent || (items0[i - 1]?.ws?.worktree?.parent === x.worktree.parent && i > 0) : wss.some((y) => y.id === x.worktree.parent));
       const ind = wt ? "  " : "";
       const mark = wt ? `${fg(T.dim)}⎇ ` : "";
       const nm = wt ? x.name.replace(/^[^:]+:/, "") : x.name;
@@ -804,7 +861,7 @@ export async function attach(opts = {}) {
     else if (!wss.length) r.push(`${bg(T.barBg)}${fg(T.dim)}${fit("   no spaces yet", w)}`);
     // Empty rows down to the line; a click there does nothing.
     while (r.length < 1 + Math.max(areaRows, adding ? 3 : 0)) { r.push(blank()); hit(r.length - 1, 0, w, "noop"); }
-    if (wss.length > spaceRows) { const more = `${top ? "↑" : " "}${top + spaceRows < wss.length ? "↓" : " "} ${wss.length}`; r[0] = head("spaces", `${fg(T.dim)}${more}`); }
+    if (items0.length > spaceRows) { const more = `${top ? "↑" : " "}${top + spaceRows < items0.length ? "↓" : " "} ${wss.length}`; r[0] = head("spaces", `${fg(T.dim)}${more}`); }
     r.push(`${bg(T.barBg)}${fg(dragging === "split" ? T.accent : T.border)}${(dragging === "split" ? "━" : "─").repeat(w)}`);
     hit(r.length - 1, 0, w, "drag:split");
     // ---- agents: every space's agents grouped by space (sidebar.agents = "all",
@@ -819,7 +876,7 @@ export async function attach(opts = {}) {
     // Rows to draw: { ws } group headers (all mode, 1 row) and panes (2 rows).
     const items = [];
     if (allMode) {
-      for (const x of wss) {
+      for (const x of spaceOrder().map((o) => o.ws)) {
         const ps = panes.filter((p) => p.ws === x.id);
         if (!ps.length) continue;
         if (wss.filter((y) => panes.some((p) => p.ws === y.id)).length > 1) items.push({ ws: x });
@@ -2154,7 +2211,7 @@ export async function attach(opts = {}) {
     if (!release) {
       pressed = { act: hitAt(x, y, b), b };
       if (!pressed.act && overlay && overlay.kind !== "sessions") pressed.act = "close";
-      if (b === 0 && pressed.act?.startsWith("ws:")) wsDrag = { id: pressed.act.slice(3), y0: y, moved: false, overY: y };
+      if (b === 0 && pressed.act?.startsWith("ws:") && !sortOn()) wsDrag = { id: pressed.act.slice(3), y0: y, moved: false, overY: y };
       return;
     }
     const act = hitAt(x, y, b);
@@ -2317,6 +2374,7 @@ export async function attach(opts = {}) {
       { label: `screen history across restart: ${on(config.history !== false)}`, hint: "toggle", run: () => set("history", config.history === false ? null : false, `history ${on(config.history === false)}`) },
       { label: `scrollbar: ${on(config.scrollbar !== false)}`, hint: "toggle", run: () => set("scrollbar", config.scrollbar === false ? null : false, `scrollbar ${on(config.scrollbar === false)}`) },
       { label: `wheel: ${config.mouseScrollLines ?? 3} lines`, hint: "1 3 5 10", run: () => { const n = { 1: 3, 3: 5, 5: 10 }[config.mouseScrollLines ?? 3] ?? 1; return set("mouseScrollLines", n === 3 ? null : n, `wheel ${n} lines`); } },
+      { label: `spaces sorted by state: ${on(sortOn())}`, hint: "toggle (off = your order, drag to move)", run: () => set("sidebar.sort", sortOn() ? "manual" : null, sortOn() ? "spaces: your order (drag to move)" : "spaces sorted: working, done, older") },
       { label: `sidebar on the ${config.sidebar?.position === "right" ? "right" : "left"}`, hint: "toggle", run: () => set("sidebar.position", config.sidebar?.position === "right" ? null : "right", "sidebar moved") },
       { label: `new pane runs: ${config.defaultProfile}`, hint: Object.keys(config.profiles).join(" "), run: () => { const ks = Object.keys(config.profiles); const n = ks[(ks.indexOf(config.defaultProfile) + 1) % ks.length]; return set("defaultProfile", n, `new panes run ${n}`); } },
       { label: "theme…", run: () => { lastClick = at; themeMenu(); } },
@@ -2600,8 +2658,10 @@ export async function attach(opts = {}) {
         case "newWs": overlay = null; startNewWs(); break;
         case "nextWs": case "prevWs": {
           if (!wss.length) break;
-          const i = Math.max(0, wss.findIndex((x) => x.id === curWs()));
-          selectWs(wss[(i + (a === "nextWs" ? 1 : -1) + wss.length) % wss.length].id);
+          // The order the sidebar shows (sorted by state, or manual).
+          const list = spaceOrder().map((o) => o.ws);
+          const i = Math.max(0, list.findIndex((x) => x.id === curWs()));
+          selectWs(list[(i + (a === "nextWs" ? 1 : -1) + list.length) % list.length].id);
           break;
         }
         case "renameWs": { const W = wss.find((x) => x.id === curWs()); if (W) startRenameWs(W.id); break; }

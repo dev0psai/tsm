@@ -48,7 +48,9 @@ export const DEFAULT_CONFIG = {
     "alt+5": "select:5", "alt+6": "select:6", "alt+7": "select:7", "alt+8": "select:8",
     "alt+9": "select:9", "alt+`": "attention", "alt+down": "nextWs", "alt+up": "prevWs",
   },
-  sidebar: { width: 30, position: "left", agents: "all" },
+  // sort: "state" = spaces in sections working / done / older, newest state change first
+  // (the phone app's order); "manual" = your order (drag, tsm ws move).
+  sidebar: { width: 30, position: "left", agents: "all", sort: "state" },
   // Borders and gaps between panes (cells). border: "line" (│ ─), "double"
   // (║ ═), "heavy" (┃ ━), "space" (a blank gap, no line), "none" (panes touch).
   // gap: extra blank cells around each line. 0 = just the line.

@@ -266,8 +266,13 @@ Over the socket: `{"method":"tsm.observe","params":{"pane":"p12","input":false}}
 ## Logs
 `server.log` (the server), `client.log` (attach, detach, disconnects, crashes of the UI) and `cli.log` (commands that failed), all in `~/.tsm`. Each is capped at 2 MB and then rolls to `.1`. `tsm logs` shows the end of all three; `tsm logs server -f` follows one.
 
-## Reordering spaces
-Drag a space up or down in the sidebar, use its menu (move up / move down), or:
+## Space order: sorted by state, or your own
+By default the sidebar sorts spaces like the phone app: **WORKING** (working or waiting for you), then **DONE**, then **OLDER** (idle, exited, plain shells), each under a thin divider, the most recent state change first inside each. A space ranks by its busiest agent and its newest change (a turn starting or ending). `Alt-↑` / `Alt-↓` and the agents list follow the shown order; while a menu, rename or drag is open the list stays put.
+
+Turn it off for your own order: settings (`C-\ ,`) → *spaces sorted by state*, or `"sidebar": {"sort": "manual"}` in config. Your order is kept underneath either way (`tsm ws ls`, `tsm ws move`), so switching back and forth loses nothing.
+
+### Reordering spaces (manual order)
+Drag a space up or down in the sidebar (with sorting off), use its menu (move up / move down), or:
 ```
 tsm ws move w5 up | down | 3          # by a step, or to a position
 tsm ws move w5,w6 --before w1         # a block, in that order (herdr workspace.move_block)
