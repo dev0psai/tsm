@@ -40,6 +40,25 @@ export function open(key, box) {
 }
 export const keyHash = (key) => createHash("sha256").update(b64u(key)).digest("hex");
 
+/** The relay drops any box over this (Cloudflare caps a WebSocket message at 1 MiB). */
+export const MAX_BOX = 900_000;
+
+/**
+ * Keep as many of the newest events as fit one sealed box. A long run (big tool outputs)
+ * can make the backlog bigger than a box, and it would then be dropped whole: the phone
+ * would never learn the turn ended and its working line would keep going.
+ */
+export function fitEvents(key, make, events, limit = MAX_BOX - 50_000) {
+  const fits = (list) => seal(key, make(list)).length <= limit;
+  if (fits(events)) return events;
+  let lo = 0, hi = events.length - 1, best = events.slice(-1);
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (fits(events.slice(mid))) { best = events.slice(mid); hi = mid - 1; } else lo = mid + 1;
+  }
+  return best;
+}
+
 /** What the QR code says. The phone keeps all of it; the relay only ever sees hostId + phoneId. */
 export function pairUri({ relay, hostId, phoneId, key, name }) {
   return `tsmpair:1?r=${encodeURIComponent(relay)}&h=${hostId}&p=${phoneId}&k=${b64u(key)}&n=${encodeURIComponent(name)}`;
@@ -93,7 +112,7 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
     const ph = st?.phones?.[phoneId];
     if (!ph || !up) return;
     const box = seal(unb64u(ph.key), obj);
-    if (box.length > 900_000) return log("remote: box too big, dropped", obj.push || obj.id);
+    if (box.length > MAX_BOX) return log("remote: box too big, dropped", obj.push || obj.id);
     ws.send(JSON.stringify({ type: "to", phoneId, box }));
   }
 
@@ -154,8 +173,11 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
           if (!l.trim()) continue;
           let m; try { m = JSON.parse(l); } catch { continue; }
           if (first) { first = false; if (m.error) { reject(new Error(m.error.message || m.error)); s.destroy(); } else resolve(m.result); continue; }
-          if (m.type === "backlog") toPhone(phoneId, { push: "backlog", pane, events: m.events });
-          else if (m.type === "event") toPhone(phoneId, { push: "event", pane, seq: m.seq, event: m.event });
+          if (m.type === "backlog") {
+            const ph = st?.phones?.[phoneId];
+            const events = ph ? fitEvents(unb64u(ph.key), (evs) => ({ push: "backlog", pane, events: evs }), m.events || []) : m.events;
+            toPhone(phoneId, { push: "backlog", pane, events });
+          } else if (m.type === "event") toPhone(phoneId, { push: "event", pane, seq: m.seq, event: m.event });
           else if (m.type === "state") toPhone(phoneId, { push: "state", pane, ...m });
         }
       });
