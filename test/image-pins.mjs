@@ -28,7 +28,7 @@ const o = (s) => process.stdout.write(s), g = (s) => o("\\u001b_G" + s + "\\u001
 const B64 = ${JSON.stringify(b64)};
 process.stdin.setEncoding("utf8");
 process.stdin.setRawMode(true); // no tty echo: only the program's own output moves the text
-let buf = "";
+let buf = "", n = 0;
 process.stdin.on("data", (d) => { buf += d; let i; while ((i = buf.search(/[\\r\\n]/)) >= 0) { const c = buf.slice(0, i).trim(); buf = buf.slice(i + 1); run(c); } });
 function run(c) {
   if (c === "normal-pic") { o("\\u001b[2J\\u001b[1;1Htop\\r\\n"); g("a=T,f=100,q=2,C=1,c=4,r=2,i=1;" + B64); o("\\r\\nunder\\r\\n"); }
@@ -39,7 +39,7 @@ function run(c) {
   if (c === "alt-clear") { o("\\u001b[2J"); }
   if (c === "alt-pic") { o("\\u001b[3;1H"); g("a=p,q=2,C=1,c=4,r=2,i=2"); }
   if (c === "alt-leave") { o("\\u001b[?1049l"); }
-  o("\\u001b]0;" + c + "\\u0007"); // title = step done (output parsed in order)
+  o("\\u001b]0;" + c + "#" + (++n) + "\\u0007"); // title = step done (output parsed in order); #n: repeated steps differ
 }
 setInterval(() => {}, 1e6);
 `);
@@ -55,7 +55,10 @@ const rpc = (method, params) => new Promise((res, rej) => {
 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let p, failed = 0;
-const step = async (c) => { t("send", p, c); for (let k = 0; k < 50; k++) { await sleep(60); const l = await rpc("tsm.list", {}); if (l.panes.find((x) => x.id === p)?.title === c) break; } await sleep(80); };
+// Each step's title is "<step>#<n>": a repeated step ("lines" twice) must not match the
+// previous one's title (that read the rows before the output was parsed, on a slow runner).
+let stepNo = 0;
+const step = async (c) => { const want = `${c}#${++stepNo}`; t("send", p, c); for (let k = 0; k < 80; k++) { await sleep(60); const l = await rpc("tsm.list", {}); if (l.panes.find((x) => x.id === p)?.title === want) break; } await sleep(80); };
 const rows = async () => Object.fromEntries((await rpc("tsm.images", { pane: p })).placements.map((x) => [x.id, x.row]));
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) failed++; console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${JSON.stringify(got)}${ok ? "" : " want " + JSON.stringify(want)}`); };
 try {
