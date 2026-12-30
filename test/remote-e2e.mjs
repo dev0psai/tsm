@@ -100,6 +100,13 @@ try {
   const note = ph.pushes.find((x) => x.push === "notify" && x.pane === pane && x.kind === "done");
   check("a finished turn notifies the phone (done)", !!note && note.host === "test-host", JSON.stringify(note || {}).slice(0, 120));
 
+  // 2c. seen: the phone opened the chat -> done turns idle on the computer too.
+  await ph.req("seen", { pane });
+  check("seen from the phone: done -> idle", JSON.parse(t("get", pane, "--json").stdout).state === "idle", JSON.parse(t("get", pane, "--json").stdout).state);
+  // 2d. answer: refused when the agent is not blocked (the dialog is gone or was answered).
+  const notBlocked = await ph.req("answer", { pane, approve: true }).then(() => "answered", (e) => String(e.message || e));
+  check("answer from the phone: refused when not blocked", /not blocked/.test(notBlocked), notBlocked);
+
   // 3. A new session from the phone, with a first prompt.
   const nw = await ph.req("new", { name: "from phone", prompt: "say hi" });
   let seen = false;

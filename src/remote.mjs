@@ -8,7 +8,7 @@
 //
 // Inside a box (JSON):
 //   phone -> host  {id, method, params}        method: hello | sessions | stream | unstream |
-//                                              command | history | new | spaces | seen
+//                                              command | history | new | spaces | seen | answer
 //   host -> phone  {id, result} | {id, error} | {push:"event", pane, seq, event}
 //                  {push:"backlog", pane, events} | {push:"state", ...} | {push:"sessions", list}
 //
@@ -141,6 +141,9 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
         case "unstream": closeStream(phoneId, String(p.pane)); return reply({ ok: true });
         // The phone opened the pane's chat (or a turn ended while it is on screen): seen.
         case "seen": await call("tsm.seen", { pane: String(p.pane), by: "phone" }); return reply({ ok: true });
+        // Allow / Deny for a blocked agent (its question is p.msg in sessions and in the note).
+        // tsm.answer refuses a pane that is not blocked: the dialog is gone or was answered.
+        case "answer": await call("tsm.answer", { pane: String(p.pane), approve: !!p.approve }); return reply({ ok: true });
         case "command": return reply(await call("tsm.agent.command", { pane: p.pane, command: p.command }));
         case "history": {
           // The transcript (older turns than the stream's backlog), from the session file.
