@@ -1870,7 +1870,7 @@ setInterval(()=>{},1e6);`);
   t("stop"); rmSync(T, { recursive: true, force: true });
 });
 
-test("auto redraw: after a live handoff, a shown pane is repainted once by itself", () => {
+test("auto redraw: after a live handoff, imported panes are repainted once right at the first attach (not when each is shown, like herdr)", () => {
   if (process.platform === "win32") return;
   const T = mkdtempSync(join(tmpdir(), "tsm-autoredraw-"));
   const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "config.json"), TSM_PANE: "" };
@@ -1888,12 +1888,14 @@ setInterval(()=>{},1e6);`);
   // Live handoff while the window is attached, then show it again: repainted once by tsm.
   drive([{ run: `${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} restart`, sleep: 3500 }]);
   const log = readFileSync(join(T, "server.log"), "utf8");
-  assert.match(log, new RegExp(`redraw on show ${p}\\b`), log.slice(-1500));
+  assert.match(log, /handoff nudge 1 panes/, log.slice(-1500));
+  assert.doesNotMatch(log, /redraw on show/, "nothing is nudged when a pane is shown");
   const n0 = Number(/PAINT (\d+)/.exec(shown)?.[1] || 0), n1 = Number(/PAINT (\d+)/.exec(t("capture", p).stdout)?.[1] || 0);
   assert.ok(n1 > n0, `repainted after the handoff (${n0} -> ${n1})`);
-  // Only once: showing it again does not repaint.
+  // Only once: attaching and showing it again does not repaint it.
+  const before = t("capture", p).stdout;
   drive([{ sleep: 2500, procs: false }]);
-  assert.equal((readFileSync(join(T, "server.log"), "utf8").match(new RegExp(`redraw on show ${p}\\b`, "g")) || []).length, 1);
+  assert.equal(t("capture", p).stdout, before, "no repaint when the pane is shown again");
   const size = JSON.parse(t("get", p, "--json").stdout).size;
   assert.deepEqual([size.ptyRows, size.ptyCols], [size.rows, size.cols], "pty back at its slot size");
   t("stop"); rmSync(T, { recursive: true, force: true });

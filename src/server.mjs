@@ -291,6 +291,23 @@ function nudgeRedraw(p) {
   try { p.pty.resize(c, Math.max(2, r - 1)); } catch { }
   setTimeout(() => { try { if (p.pty && p.term.cols === c && p.term.rows === r) p.pty.resize(c, r); } catch { } }, 150);
 }
+let importedNudged = false;
+/** herdr's rule: panes imported in a live handoff (or with restored history) get ONE resize
+ *  nudge right after the first client attaches - not lazily when each pane is first shown.
+ *  A nudge on show made the program repaint and scroll (pi-tui clears the screen and its
+ *  scrollback on every height change) exactly as you switched to that pane. */
+function nudgeImportedPanes() {
+  const list = order.map((id) => panes.get(id)).filter((p) => p?.redrawOnShow && p.pty && !p.lazy);
+  if (!list.length) return;
+  for (const p of list) {
+    p.redrawOnShow = false;
+    const c = p.term.cols, r = p.term.rows;
+    const low = r > 2 ? [c, r - 1] : [Math.max(4, c - 1), r]; // herdr: a row less, or a column on a 2-row pane
+    try { p.pty.resize(low[0], low[1]); } catch { }
+    setTimeout(() => { try { p.pty?.resize(c, r); } catch { } }, 80).unref?.();
+  }
+  log("handoff nudge", list.length, "panes");
+}
 function fitPanes() {
   const want = new Map();
   for (const c of clients) if (c.binary) for (const r of viewOf(c).rects) if (!want.has(r.id)) want.set(r.id, { cols: Math.max(2, r.w), rows: Math.max(2, r.h) });
@@ -304,13 +321,6 @@ function fitPanes() {
     // once anyway: its pty may be at a size the mirror never had (an earlier
     // handoff, `stty rows` inside it), and an agent drawing 48 rows into a
     // 46-row slot loses its input box borders and pushes the status line off.
-    // A screen that may be stale (taken over in a handoff, or the program drew
-    // over restored history after a restart): repaint it once, the first time
-    // it is shown - a moment later, so a program still starting has drawn.
-    if (p.redrawOnShow) {
-      p.redrawOnShow = false;
-      setTimeout(() => { if (panes.get(id) === p) { nudgeRedraw(p); log("redraw on show", id); } }, 1500).unref?.();
-    }
     const pc = p.pty?.cols ?? p.term.cols, pr = p.pty?.rows ?? p.term.rows;
     if (!p.ptySizeUnknown && p.term.cols === s.cols && p.term.rows === s.rows && pc === s.cols && pr === s.rows) continue;
     try { p.pty?.resize(s.cols, s.rows); p.term.resize(s.cols, s.rows); p.ptySizeUnknown = false; } catch { }
@@ -2402,6 +2412,8 @@ function handle(sock) {
       c.focus = findPane(m.params?.pane)?.id || order.find((id) => ["blocked", "done"].includes(panes.get(id).state)) || order[0] || null;
       sock.write(JSON.stringify({ id: m.id, result: { ok: true } }) + "\n");
       if (c.focus) focus(c, c.focus); else { broadcast(); sendSnapshot(c); }
+      // Imported panes are repainted once, right after the first client attaches (herdr).
+      if (!importedNudged) { importedNudged = true; setTimeout(nudgeImportedPanes, 300).unref?.(); }
       return;
     }
     try {
