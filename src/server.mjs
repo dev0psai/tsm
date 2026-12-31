@@ -886,6 +886,10 @@ function spawnInto(p, adopted) {
     // the same folder, like herdr, so `ta` / `pi` can be run again right there.
     // A shell that exits closes its pane (typing `exit` means "close this").
     if (p.scratch) { for (const c of clients) if (c.scratch === p.id) { c.scratch = null; c.json({ type: "scratch", pane: null }); } return removePane(p.id); }
+    // The agent asked to be started again (OSC 7577 relaunch=, within the last minute): same pane,
+    // same folder, same pane token and env, plus what it passed (e.g. TA_UPDATED_FROM).
+    if (p.relaunch && !p.killing && Date.now() - p.relaunch.at < 60_000) return relaunchPane(p, exitCode);
+    p.relaunch = null;
     if (!p.isShell && config.shellAfterAgent !== false && !p.killing) return toShell(p, exitCode);
     if (p.released || (exitCode === 0 && config.closeOnExit !== false)) {
       // `exit` in the space's last pane closes the space too (agent quit ->
@@ -1044,6 +1048,15 @@ function killedFromOutside(exitCode, signal) {
   return !!signal && ["SIGTERM", "SIGHUP", "SIGKILL"].includes(typeof signal === "number" ? ({ 15: "SIGTERM", 1: "SIGHUP", 9: "SIGKILL" })[signal] : signal);
 }
 /** Replace an exited agent with a login shell in the same pane, folder and tab. */
+function relaunchPane(p, exitCode) {
+  const r = p.relaunch; p.relaunch = null;
+  if (!panes.has(p.id)) return;
+  p.argv = r.argv; p.penv = { ...p.penv, ...r.env, OSC7577_TOKEN: p.token };
+  p.state = "idle"; p.msg = ""; p.changed = Date.now(); p.exitCode = null;
+  try { spawnInto(p); } catch (e) { log("relaunch failed", p.id, e.message); return toShell(p, exitCode); }
+  log("relaunched", p.id, r.argv.slice(0, 3).join(" "), "after exit", exitCode);
+  broadcast(); saveSoon();
+}
 function toShell(p, exitCode) {
   if (!panes.has(p.id)) return;
   const shell = config.profiles.shell?.argv || PLAT.userShell();
@@ -1192,6 +1205,15 @@ function onResumeOsc(p, data) {
   const kv = Object.fromEntries(body.split(":").map((s) => { const j = s.indexOf("="); return [s.slice(0, j), s.slice(j + 1)]; }));
   if (kv.clear) { p.resumeArgv = null; p.released = true; }
   else if (kv.argv) p.resumeArgv = kv.argv.split(",").map((x) => Buffer.from(x, "base64").toString("utf8"));
+  // relaunch=<argv like argv=> [env=<base64 JSON object>]: the agent is about to exit and wants
+  // tsm to run this in the same pane (ta's /update on Windows: no execve there, and a parent
+  // ta waiting on its child doubled each tab's memory). Run once, on the next exit.
+  if (kv.relaunch) {
+    const argv = kv.relaunch.split(",").map((x) => Buffer.from(x, "base64").toString("utf8")).filter(Boolean);
+    let env = {};
+    if (kv.env) try { const o = JSON.parse(Buffer.from(kv.env, "base64").toString("utf8")); if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) env[k] = String(v); } catch { }
+    if (argv.length) { p.relaunch = { argv, env, at: Date.now() }; log("relaunch requested", p.id, argv.slice(0, 3).join(" ")); }
+  }
   saveSoon();
 }
 

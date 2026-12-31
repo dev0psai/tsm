@@ -2094,6 +2094,37 @@ test("renaming a one-pane space also renames its pane when the pane carried the 
   tsm("kill", a); tsm("ws", "close", w);
 });
 
+test("OSC 7577 relaunch=: the agent exits and tsm starts the given command in the same pane (env passed, same token); a bad MAC is ignored", () => {
+  const T = mkdtempSync(join(tmpdir(), "tsm-relaunch-"));
+  // First run: asks tsm to start "second" (this file with an argument), then exits 0.
+  writeFileSync(join(T, "agent.mjs"), `
+const { createHash } = await import("node:crypto");
+const b = (x) => Buffer.from(x).toString("base64");
+if (process.argv[2] === "second") {
+  process.stdout.write("SECOND-RUN token-same=" + (process.env.OSC7577_TOKEN === process.env.FIRST_TOKEN) + " from=" + process.env.TA_UPDATED_FROM + "\\r\\n");
+  setInterval(() => {}, 1e6);
+} else {
+  const argv = [process.execPath, process.argv[1], "second"].map(b).join(",");
+  const env = b(JSON.stringify({ TA_UPDATED_FROM: "0.9.0", FIRST_TOKEN: process.env.OSC7577_TOKEN }));
+  const body = process.argv[2] === "bad" ? "relaunch=" + argv : "relaunch=" + argv + ":env=" + env;
+  const mac = process.argv[2] === "bad" ? "0".repeat(64) : createHash("sha256").update(body + ":" + process.env.OSC7577_TOKEN).digest("hex");
+  process.stdout.write("\\u001b]7577;" + body + ":mac=" + mac + "\\u0007FIRST-RUN\\r\\n");
+  setTimeout(() => process.exit(0), 300);
+}
+`);
+  const a = tsm("new", "-d", "-C", T, "--", process.execPath, join(T, "agent.mjs")).stdout.trim();
+  assert.equal(tsm("wait-output", a, "SECOND-RUN", "--timeout", "15").status, 0, "the relaunched command runs in the pane:\n" + tsm("capture", a).stdout);
+  const out = tsm("capture", a).stdout;
+  assert.match(out, /SECOND-RUN token-same=true from=0\.9\.0/, "passed env and the same pane token");
+  assert.doesNotMatch(out, /exited · shell in/, "no shell in between");
+  assert.equal(JSON.parse(tsm("get", a, "--json").stdout).argv.at(-1), "second");
+  // A bad MAC: ignored, the pane falls back to a shell as before.
+  const b = tsm("new", "-d", "-C", T, "--", process.execPath, join(T, "agent.mjs"), "bad").stdout.trim();
+  assert.equal(tsm("wait-output", b, "shell in", "--timeout", "15").status, 0, "bad MAC: normal shell after the agent:\n" + tsm("capture", b).stdout);
+  assert.doesNotMatch(tsm("capture", b).stdout, /SECOND-RUN/);
+  tsm("kill", a); tsm("kill", b);
+});
+
 test("tsm.seen: a finished turn seen elsewhere (the phone opened its chat) turns done -> idle; no-op otherwise", async () => {
   const a = tsm("new", "-d", "-n", "seen-a", "--", "sleep", "120").stdout.trim();
   await rpc("pane.report_agent", { pane_id: a, agent: "fake", state: "working" });

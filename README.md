@@ -77,6 +77,8 @@ Each pane gets `HERDR_ENV=1`, `HERDR_SOCKET_PATH=<tsm socket>` and `HERDR_PANE_I
 `pane.report_agent` (working / blocked / idle), `pane.report_agent_session`, `pane.report_metadata`, `pane.release_agent` and `agent.list`.
 OSC 7501 (status) and OSC 7577 (resume argv, MAC-checked with a per-pane token) are parsed too.
 
+**Relaunch in the same pane** (0.5.81): an agent that is about to exit can ask tsm to start a command in its pane, instead of the shell a quitting agent leaves. OSC 7577 `relaunch=<argv>[:env=<env>]:mac=<mac>`: `argv` is base64 parts joined by `,` (like `argv=`), `env` base64 JSON of extra variables, `mac` = sha256 of `<body>:<OSC7577_TOKEN>` in hex, as for `argv=`. On its next exit (within a minute) the command runs in the same pane and folder, with the pane's env and token plus `env`. ta uses it for `/update` on Windows, which has no `execve`: no parent process left waiting.
+
 - `done` means the agent finished a turn you haven't looked at yet. It clears when you focus the pane.
 - When the server restarts, agent panes come back through the resume argv they reported (`ta --session <id>`). Ad-hoc commands are not re-run.
 - **When an agent quits** (`/quit`, Ctrl+C twice, a crash), its pane stays and becomes a shell in the same folder, tab and spot in the split, like herdr. Run `ta`, `pi` or anything else there again. Typing `exit` in that shell closes the pane, and when it was the last pane of its workspace, the workspace too (`"closeEmptyWs": false` keeps it). Killing a pane from a menu or `C-\ x` leaves the emptied workspace with its start card. `tsm kill` / `C-\ x` closes a pane at once. `"shellAfterAgent": false` brings back the old behaviour (the pane closes).
