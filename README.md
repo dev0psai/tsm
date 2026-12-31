@@ -213,6 +213,21 @@ With `"relay": "https://ta-relay.<you>.workers.dev"` in config.json, tsm keeps o
 
 `test/agent-e2e.mjs` runs a real ta against a fake model in a throwaway tsm and drives all of it, including a live restart.
 
+What the phone can do (each request is `{id, method, params}` in a sealed box; an older tsm answers `unknown method X` and the app hides that option):
+
+| method | params | does |
+|---|---|---|
+| `hello` | | host, tsm version, platform, `profiles` the phone may start, `defaultProfile` |
+| `sessions` / `spaces` / `folders` | `folders`: `limit?` | agent panes; spaces; folders for a new session (open spaces, then recent sessions' folders) |
+| `stream` / `unstream` / `history` | `pane`, `since?` / `limit?` | live events of a session; its older transcript |
+| `command` | `pane`, `command: {type, …}` | to ta: `prompt`/`steer`/`follow_up` (`message`), `abort`, `get_state`, `set_model` (`model`), `set_thinking` (`level`), `compact` (`instructions?`), `new_session`, `set_name` (`name`); the reply has ta's `result` when it sends one |
+| `new` | `cwd?`, `space?`, `name?`, `prompt?`, `profile?` | a new agent pane (own space unless `space`); returns `pane`, `space` |
+| `rename` | `pane`, `name`, `space?` | renames the pane's space when the pane is alone in it (what the phone shows), else the pane |
+| `close` | `pane` | closes the pane, and its space when that leaves it empty |
+| `seen` / `answer` | `pane` / `pane`, `approve` | marks a finished turn seen; Allow / Deny for a blocked agent |
+
+`phoneProfiles` (e.g. `["tim", "claude"]`, names from `profiles`) is the list the phone may start; default: only `phoneProfile` / `defaultProfile`.
+
 ## Releases, update and restart (ta's cycle)
 
 The version is `package.json` `"version"`. A release is a GitHub Release `vX.Y.Z` with `tsm-X.Y.Z.tgz` + `.sha256` and the Windows installer, built and tested by `.github/workflows/release.yml` when a tag is pushed (gitleaks, tests, the release gate, the tarball must install and run), and copied to the public tap. To release: bump the version, commit, `git tag vX.Y.Z && git push --tags`.

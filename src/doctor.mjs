@@ -18,7 +18,7 @@ const TYPES = {
   toasts: ["boolean", "object"], history: "boolean", historyLines: "number", windowTitle: "boolean", git: "boolean",
   shellAfterAgent: "boolean", scrollbar: "boolean", mouseSelect: "boolean", followCwd: "boolean", detect: "boolean",
   closeOnExit: "boolean", herdrSocket: "string",
-  border: "string", gap: "number", mobileBelow: "number", relay: "string", hostName: "string", phoneProfile: "string", images: "string", scratchProfile: "string",
+  border: "string", gap: "number", mobileBelow: "number", relay: "string", hostName: "string", phoneProfile: "string", phoneProfiles: "array", images: "string", scratchProfile: "string",
 };
 const SUB = {
   sidebar: { width: "number", position: "string", agents: "string", git: "boolean", sort: "string" },

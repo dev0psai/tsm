@@ -8,7 +8,8 @@
 //
 // Inside a box (JSON):
 //   phone -> host  {id, method, params}        method: hello | sessions | stream | unstream |
-//                                              command | history | new | spaces | seen | answer
+//                                              command | history | new | spaces | seen | answer |
+//                                              rename | close | folders (0.5.84)
 //   host -> phone  {id, result} | {id, error} | {push:"event", pane, seq, event}
 //                  {push:"backlog", pane, events} | {push:"state", ...} | {push:"sessions", list}
 //
@@ -129,7 +130,8 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
       const p = m.params || {};
       switch (m.method) {
         case "hello":
-          return reply({ host: hostNameOf(), version, platform: process.platform });
+          // profiles: the agents the phone may start (config phoneProfiles), for its "new" dialog.
+          return reply({ host: hostNameOf(), version, platform: process.platform, arch: process.arch, profiles: phoneProfiles(), defaultProfile: phoneDefault() });
         case "sessions": {
           // Every pane with an agent: name, space, state, session; live channel or not.
           const [ls, ag] = await Promise.all([call("tsm.list"), call("tsm.agent.list")]);
@@ -149,7 +151,36 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
         // Allow / Deny for a blocked agent (its question is p.msg in sessions and in the note).
         // tsm.answer refuses a pane that is not blocked: the dialog is gone or was answered.
         case "answer": await call("tsm.answer", { pane: String(p.pane), approve: !!p.approve }); return reply({ ok: true });
+        // To ta: prompt / steer / follow_up / abort, get_state, set_model, set_thinking, compact,
+        // new_session, set_name. The reply carries ta's result (get_state's state) when it sends one.
         case "command": return reply(await call("tsm.agent.command", { pane: p.pane, command: p.command }));
+        case "rename": {
+          // The phone lists sessions by space name: rename the pane's space when the pane is
+          // alone in it (what the user sees), else the pane. {pane, name}; name "" = back to automatic.
+          const ls = await call("tsm.list");
+          const x = (ls.panes || []).find((q) => q.id === String(p.pane));
+          if (!x) throw new Error(`no pane ${p.pane}`);
+          const name = String(p.name ?? "").trim().slice(0, 80);
+          const alone = !(ls.panes || []).some((q) => q.ws === x.ws && q.id !== x.id);
+          if (alone || p.space) await call("tsm.ws.rename", { ws: x.ws, name });
+          else await call("tsm.rename", { pane: x.id, name });
+          return reply({ ok: true, renamed: alone || p.space ? "space" : "pane", space: x.ws });
+        }
+        case "close": {
+          // Close the pane (ends its agent) and its space when that leaves it empty.
+          const ls = await call("tsm.list");
+          const x = (ls.panes || []).find((q) => q.id === String(p.pane));
+          if (!x) throw new Error(`no pane ${p.pane}`);
+          await call("tsm.kill", { pane: x.id });
+          const left = (await call("tsm.list")).panes?.some((q) => q.ws === x.ws);
+          if (!left) { try { await call("tsm.ws.close", { ws: x.ws }); } catch { } }
+          return reply({ ok: true, spaceClosed: !left });
+        }
+        case "folders": {
+          // Folders for "new session": open spaces' folders first, then recent sessions' folders
+          // (session index), newest first, existing folders only.
+          return reply({ folders: await folders(Number(p.limit) || 30) });
+        }
         case "history": {
           // The transcript (older turns than the stream's backlog), from the session file.
           return reply(await call("tsm.agent.history", { pane: p.pane, limit: p.limit || 60 }));
@@ -159,14 +190,35 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
           return reply({ spaces: (ls.workspaces || []).map((w) => ({ id: w.id, name: w.name, cwd: w.cwd })) });
         }
         case "new": {
-          // A new ta pane in its own space (or an existing one), optionally with a first prompt.
-          // The configured agent profile (config "phoneProfile", else defaultProfile).
-          const r = await call("tsm.new", { profile: cfg().phoneProfile || cfg().defaultProfile || "tim", cwd: p.cwd || undefined, name: p.name || undefined, ws: p.space || undefined, newWs: !p.space, wsName: p.name || undefined, focus: false, prompt: p.prompt || undefined });
-          return reply({ pane: r.pane.id });
+          // A new agent pane in its own space (or an existing one), optionally with a first prompt.
+          // profile: one of hello's profiles (config phoneProfiles); default phoneProfile/defaultProfile.
+          const profile = p.profile ? String(p.profile) : phoneDefault();
+          if (!phoneProfiles().includes(profile)) throw new Error(`profile ${profile} is not allowed from the phone (config phoneProfiles)`);
+          const r = await call("tsm.new", { profile, cwd: p.cwd || undefined, name: p.name || undefined, ws: p.space || undefined, newWs: !p.space, wsName: p.name || undefined, focus: false, prompt: p.prompt || undefined });
+          return reply({ pane: r.pane.id, space: r.pane.ws ?? r.pane.workspace ?? null });
         }
         default: throw new Error(`unknown method ${m.method}`);
       }
     } catch (e) { fail(e); }
+  }
+
+  /** Agent profiles the phone may start: config phoneProfiles (names in config.profiles), else the default one. */
+  function phoneDefault() { return String(cfg().phoneProfile || cfg().defaultProfile || "tim"); }
+  function phoneProfiles() {
+    const all = cfg().profiles || {};
+    const want = Array.isArray(cfg().phoneProfiles) ? cfg().phoneProfiles.map(String) : [phoneDefault()];
+    // A profile not defined in config is left out, except the default (tsm falls back to ta for it).
+    return [...new Set([phoneDefault(), ...want])].filter((n) => n === phoneDefault() || all[n]);
+  }
+  async function folders(limit) {
+    const { existsSync: ex } = await import("node:fs");
+    const [ls, ss] = await Promise.all([call("tsm.list"), call("tsm.sessions", { limit: 400 }).catch(() => ({ sessions: [] }))]);
+    const out = [], seen = new Set();
+    const add = (dir, from, at) => { if (!dir || seen.has(dir) || !ex(dir)) return; seen.add(dir); out.push({ path: dir, from, at: at || null }); };
+    for (const w of ls.workspaces || []) add(w.cwd, "space", null);
+    for (const e of [...(ss.sessions || [])].sort((a, b) => (b.mtime || 0) - (a.mtime || 0))) add(e.cwd, "session", e.mtime ? Math.round(e.mtime) : null);
+    const home = os.homedir();
+    return out.slice(0, limit).map((f) => ({ ...f, label: f.path === home ? "~" : f.path.startsWith(home + "/") || f.path.startsWith(home + "\\") ? "~" + f.path.slice(home.length) : f.path }));
   }
 
   function openStream(phoneId, pane, since) {

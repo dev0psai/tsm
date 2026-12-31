@@ -4,8 +4,10 @@
 // (the pane's OSC7577 token proves it runs in that pane) and then sends JSON lines:
 //   {"type":"hello", sessionId, sessionPath, cwd, model, version, name}
 //   {"type":"event", event:{...pi wire record...}}
-//   {"type":"command_result", id, ok, error?}
-// and receives {"type":"command", id, command:{type:"prompt"|"steer"|"follow_up"|"abort", message?}}.
+//   {"type":"command_result", id, ok, error?, result?}
+// and receives {"type":"command", id, command:{type, ...}}: prompt | steer | follow_up (message),
+// abort, and (ta 0.9.30+) get_state, set_model {model}, set_thinking {level}, compact
+// {instructions?}, new_session, set_name {name}. ta's `result` (e.g. get_state's) is passed back.
 //
 // Readers (the relay, a test, `tsm agent-watch`) use:
 //   tsm.agent.list                     -> panes with a live agent channel
@@ -18,6 +20,11 @@
 // so a phone opening a session mid-turn sees the turn so far.
 
 const RING = 2000;
+/** Commands ta takes on its channel, with the fields each one carries. */
+const COMMANDS = {
+  prompt: ["message"], steer: ["message"], follow_up: ["message"], abort: [],
+  get_state: [], set_model: ["model"], set_thinking: ["level"], compact: ["instructions"], new_session: [], set_name: ["name"],
+};
 
 export function makeAgents({ log, findPane, panes }) {
   /** pane id -> { sock, hello, ring:[{seq,event}], seq, runStart, readers:Set, waiting:Map } */
@@ -79,7 +86,7 @@ export function makeAgents({ log, findPane, panes }) {
     }
     if (m.type === "command_result") {
       const w = ch.waiting.get(String(m.id)); ch.waiting.delete(String(m.id));
-      w?.(m.ok ? null : new Error(m.error || "failed"));
+      w?.(m.ok ? null : new Error(m.error || "failed"), m.result);
       return;
     }
     if (m.type === "event" && m.event && typeof m.event === "object") {
@@ -116,12 +123,18 @@ export function makeAgents({ log, findPane, panes }) {
     const ch = chans.get(p.id);
     if (!ch?.sock) throw new Error(`${p.id} has no agent channel (ta 0.8.39+ in a tsm pane)`);
     const c = params.command || {};
-    if (!["prompt", "steer", "follow_up", "abort"].includes(c.type)) throw new Error(`unknown command ${c.type}`);
+    const fields = COMMANDS[c.type];
+    if (!fields) throw new Error(`unknown command ${c.type}`);
+    // Only the fields each command takes, as strings (what ta reads).
+    const cmd = { type: c.type };
+    for (const f of fields) if (c[f] != null) cmd[f] = String(c[f]);
     const id = String(nextCmd++);
+    // compact runs a model call: give it longer than a prompt hand-off.
+    const wait = c.type === "compact" ? 300_000 : 10_000;
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => { ch.waiting.delete(id); reject(new Error("agent did not answer")); }, 10000);
-      ch.waiting.set(id, (err) => { clearTimeout(t); err ? reject(err) : resolve({ ok: true }); });
-      line(ch.sock, { type: "command", id, command: { type: c.type, ...(c.message != null ? { message: String(c.message) } : {}) } });
+      const t = setTimeout(() => { ch.waiting.delete(id); reject(new Error("agent did not answer")); }, wait);
+      ch.waiting.set(id, (err, result) => { clearTimeout(t); err ? reject(err) : resolve(result !== undefined ? { ok: true, result } : { ok: true }); });
+      line(ch.sock, { type: "command", id, command: cmd });
     });
   }
 

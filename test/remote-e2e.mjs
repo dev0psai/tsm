@@ -33,8 +33,8 @@ writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { litel
 writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultModel: "small", defaultProvider: "litellm" }));
 const env = { ...process.env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "c.json"), TSM_HERDR_SOCKET: "/tmp/no-herdr.sock", TSM_SOUND_PLAYER: "true", TSM_UPDATE_CHECK: "0", TSM_PANE: "", TSM_SESSIONS: join(T, "sessions") };
 writeFileSync(join(T, "c.json"), JSON.stringify({ autoStart: false, git: false, relay: RELAY, hostName: "test-host",
-  profiles: { phone: { argv: ["env", "-u", "TA_AGENT_DIR", "-u", "TA_PI_DIR", "-u", "TIM_AGENT_PI_DIR", "-u", "PI_CODING_AGENT_DIR", "-u", "TIM_AGENT_MODELS", `TA_AGENT_DIR=${agentDir}`, `TIM_AGENT_PI_DIR=${agentDir}`, "TIM_AGENT_HINDSIGHT=0", "TIM_AGENT_PLUGINS=", "TIM_AGENT_UPDATE_CHECK=0", "TIM_AGENT_MCP=0", process.execPath, TA, "--model", "small"], env: {} } },
-  phoneProfile: "phone" }));
+  profiles: { shellish: { argv: ["sh", "-c", "echo SHELLISH-READY; sleep 300"] }, phone: { argv: ["env", "-u", "TA_AGENT_DIR", "-u", "TA_PI_DIR", "-u", "TIM_AGENT_PI_DIR", "-u", "PI_CODING_AGENT_DIR", "-u", "TIM_AGENT_MODELS", `TA_AGENT_DIR=${agentDir}`, `TIM_AGENT_PI_DIR=${agentDir}`, "TIM_AGENT_HINDSIGHT=0", "TIM_AGENT_PLUGINS=", "TIM_AGENT_UPDATE_CHECK=0", "TIM_AGENT_MCP=0", process.execPath, TA, "--model", "small"], env: {} } },
+  phoneProfile: "phone", phoneProfiles: ["phone", "shellish", "undefined-one"] }));
 const t = (...a) => spawnSync(process.execPath, [TSM, ...a], { env, encoding: "utf8", timeout: 30000 });
 const paneEnv = ["env", "-u", "TA_AGENT_DIR", "-u", "TA_PI_DIR", "-u", "TIM_AGENT_PI_DIR", "-u", "PI_CODING_AGENT_DIR", "-u", "TIM_AGENT_MODELS", `TA_AGENT_DIR=${agentDir}`, `TIM_AGENT_PI_DIR=${agentDir}`, "TIM_AGENT_HINDSIGHT=0", "TIM_AGENT_PLUGINS=", "TIM_AGENT_UPDATE_CHECK=0", "TIM_AGENT_MCP=0"];
 const pane = t("new", "-d", "-n", "remote test", "-C", T, "--", ...paneEnv, process.execPath, TA, "--model", "small").stdout.trim();
@@ -85,6 +85,7 @@ try {
   check("phone connects; host online", r.hostOnline === true);
   const hello = await ph.req("hello");
   check("hello answered through the relay", hello.host === "test-host" && !!hello.version, JSON.stringify(hello));
+  check("hello: platform and the phone's profiles (defined ones only)", hello.platform === process.platform && JSON.stringify(hello.profiles) === '["phone","shellish"]' && hello.defaultProfile === "phone", JSON.stringify(hello));
   const ses = await ph.req("sessions");
   const mine = ses.sessions.find((s) => s.pane === pane);
   check("sessions lists the agent pane (live channel)", mine?.live === true && mine.space, JSON.stringify(mine || ses).slice(0, 120));
@@ -112,6 +113,61 @@ try {
   let seen = false;
   for (let i = 0; i < 60 && !seen; i++) { await sleep(250); seen = /hello from the pane/.test(t("capture", nw.pane).stdout); }
   check("new session from the phone runs its first prompt", seen, nw.pane);
+
+  // 3b. Profiles, folders, rename, close.
+  const refused = await ph.req("new", { profile: "shell" }).then(() => "started", (e) => String(e.message || e));
+  check("new: a profile outside phoneProfiles is refused", /not allowed/.test(refused), refused);
+  const sh = await ph.req("new", { profile: "shellish", name: "shellish one", cwd: T });
+  let shOk = false;
+  for (let i = 0; i < 40 && !shOk; i++) { await sleep(150); shOk = /SHELLISH-READY/.test(t("capture", sh.pane).stdout); }
+  check("new with profile runs that profile, returns the space", shOk && /^w/.test(sh.space || ""), JSON.stringify(sh));
+  const fo = await ph.req("folders");
+  check("folders: open spaces' folders, existing ones", fo.folders.some((f) => f.path === T && f.from === "space") && fo.folders.every((f) => existsSync(f.path)), JSON.stringify(fo.folders.slice(0, 3)));
+  const rn = await ph.req("rename", { pane: sh.pane, name: "renamed from phone" });
+  const wsl = JSON.parse(t("ws", "ls", "--json").stdout || "{}");
+  const wsArr = wsl.workspaces || wsl;
+  check("rename: a pane alone in its space renames the space", rn.renamed === "space" && wsArr.some((w) => w.id === sh.space && w.name === "renamed from phone"), JSON.stringify(rn));
+  const cl = await ph.req("close", { pane: sh.pane });
+  const lsNow = JSON.parse(t("ls", "--json").stdout || "[]");
+  const gone = !(lsNow.panes || lsNow).some((x) => x.id === sh.pane);
+  const wsNow = JSON.parse(t("ws", "ls", "--json").stdout || "[]");
+  const wsGone = !(wsNow.workspaces || wsNow).some((w) => w.id === sh.space);
+  check("close: pane closed, its emptied space too", cl.spaceClosed === true && gone && wsGone, JSON.stringify(cl));
+
+  // 3c. ta's newer commands pass through with ta's result: a fake ta channel on a pane.
+  const fake = t("new", "-d", "-n", "fake ta", "-C", T, "--", "sh", "-c", 'printf "%s" "$OSC7577_TOKEN" > tok.txt; sleep 300').stdout.trim();
+  let tok = ""; for (let i = 0; i < 40 && !tok; i++) { await sleep(100); try { tok = readFileSync(join(T, "tok.txt"), "utf8"); } catch { } }
+  const got = [];
+  const fs_ = net.createConnection(env.TSM_SOCKET);
+  await new Promise((res) => fs_.on("connect", res));
+  fs_.write(JSON.stringify({ id: 1, method: "tsm.agent.attach", params: { pane: fake, token: tok } }) + "\n");
+  let fb = "";
+  fs_.on("data", (d) => {
+    fb += d; let nl;
+    while ((nl = fb.indexOf("\n")) >= 0) {
+      const m = JSON.parse(fb.slice(0, nl)); fb = fb.slice(nl + 1);
+      if (m.type !== "command") continue;
+      got.push(m.command);
+      const c = m.command;
+      const reply = c.type === "get_state" ? { ok: true, result: { model: "small", thinking: "low", name: "x", contextPercent: 12 } }
+        : c.type === "set_model" && c.model === "nope" ? { ok: false, error: "no model nope" } : { ok: true };
+      fs_.write(JSON.stringify({ type: "command_result", id: m.id, ...reply }) + "\n");
+    }
+  });
+  await sleep(300);
+  const gs = await ph.req("command", { pane: fake, command: { type: "get_state" } });
+  check("command get_state: ta's result reaches the phone", gs.ok && gs.result?.model === "small" && gs.result?.contextPercent === 12, JSON.stringify(gs));
+  const sm = await ph.req("command", { pane: fake, command: { type: "set_model", model: "small", junk: "dropped" } });
+  const st2 = await ph.req("command", { pane: fake, command: { type: "set_thinking", level: "high" } });
+  const sn = await ph.req("command", { pane: fake, command: { type: "set_name", name: "phone name" } });
+  const cp = await ph.req("command", { pane: fake, command: { type: "compact" } });
+  const ns = await ph.req("command", { pane: fake, command: { type: "new_session" } });
+  check("set_model / set_thinking / set_name / compact / new_session pass through", [sm, st2, sn, cp, ns].every((x) => x.ok && !("result" in x)), JSON.stringify(got));
+  check("only each command's own fields reach ta", JSON.stringify(got.find((c) => c.type === "set_model")) === '{"type":"set_model","model":"small"}' && got.find((c) => c.type === "set_thinking")?.level === "high" && got.find((c) => c.type === "set_name")?.name === "phone name");
+  const bad1 = await ph.req("command", { pane: fake, command: { type: "set_model", model: "nope" } }).then(() => "ok", (e) => String(e.message || e));
+  const bad2 = await ph.req("command", { pane: fake, command: { type: "rm_rf" } }).then(() => "ok", (e) => String(e.message || e));
+  check("ta's error and an unknown command come back as errors", /no model nope/.test(bad1) && /unknown command rm_rf/.test(bad2), `${bad1} | ${bad2}`);
+  fs_.destroy();
 
   // 4. The relay cannot read anything: what crosses it is ciphertext.
   check("boxes are opaque (no plaintext in a box)", !Buffer.from(seal(ph.key, { secret: "391-plain" }), "base64url").toString("latin1").includes("391-plain"));
