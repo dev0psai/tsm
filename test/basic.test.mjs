@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import net from "node:net";
 import { join, dirname } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // Throwaway dirs made by THIS process (mkdtempSync below is wrapped): removed at the end,
@@ -1332,14 +1332,21 @@ test("history fast path (row.sgr) = rowToSgr(row.cells()) on colours, wide chars
   const bad = r.fast.findIndex((f, i) => f !== r.slow[i]);
   assert.equal(bad, -1, bad < 0 ? "" : `row ${bad}:\n${JSON.stringify(r.slow[bad])}\n${JSON.stringify(r.fast[bad])}`);
   // Kept rows are flat strings (not ropes / slices of a big buffer): heap per row close to its text.
-  const vt = createVT({ cols: 160, rows: 4, scrollback: 0 });
-  const keep = []; vt.onScrolledOff((row) => keep.push(row.sgr()));
-  const line = "\x1b[32m" + "abcdefghij" + "\x1b[0m" + "k".repeat(140) + "\r\n";
-  globalThis.gc?.(); const before = v8.getHeapStatistics().used_heap_size;
-  await new Promise((done) => vt.write(line.repeat(20000), done));
-  globalThis.gc?.();
-  const perRow = (v8.getHeapStatistics().used_heap_size - before) / keep.length;
-  assert.ok(keep.length > 19000 && perRow < 700, `${keep.length} rows, ~${Math.round(perRow)} bytes of heap per row`);
+  // In a child with --expose-gc: without a forced GC the heap still holds xterm's parse garbage.
+  const code = `
+    const { loadEngine, createVT } = await import(${JSON.stringify(pathToFileURL(join(root, "src/vt.mjs")).href)});
+    const v8 = await import("node:v8");
+    await loadEngine();
+    const vt = createVT({ cols: 160, rows: 4, scrollback: 0 });
+    const keep = []; vt.onScrolledOff((row) => keep.push(row.sgr()));
+    const line = "\\x1b[32m" + "abcdefghij" + "\\x1b[0m" + "k".repeat(140) + "\\r\\n";
+    gc(); const before = v8.getHeapStatistics().used_heap_size;
+    await new Promise((done) => vt.write(line.repeat(20000), done));
+    vt.dispose?.(); gc();
+    console.log(JSON.stringify({ rows: keep.length, perRow: (v8.getHeapStatistics().used_heap_size - before) / keep.length }));`;
+  const out = spawnSync(process.execPath, ["--expose-gc", "--input-type=module", "-e", code], { encoding: "utf8", timeout: 60000 });
+  const m = JSON.parse(out.stdout.trim().split("\n").pop() || "{}");
+  assert.ok(m.rows > 19000 && m.perRow < 700, `${m.rows} rows, ~${Math.round(m.perRow)} bytes of heap per row ${out.stderr.slice(0, 300)}`);
 });
 
 test("layout gap: extra blank cells around each divider, panes still fill the area", async () => {
