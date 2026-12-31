@@ -185,7 +185,7 @@ A hung server (it accepts connections but no longer answers) shows `HUNG` in `ts
 
 `tsm restart` works like herdr's `update --handoff`:
 - A new server (with the code on disk now) takes over every pane's terminal from the old one. Processes keep their pid, an agent mid-turn keeps working, and the screen, state, tabs and splits stay.
-- Attached windows reconnect by themselves within a second.
+- Attached windows reconnect by themselves within a second. After an update a window also reloads itself into the new client code (macOS / Linux: the same process and terminal, `execve`), so no window keeps running old code; on Windows it shows "tsm X installed · C-\ d, tsm: reload". `TSM_NO_CLIENT_RELOAD=1` turns the reload off.
 - Other `tsm` commands run during the handoff wait for the new server; they never start a second one (0.5.21: one did, and all agents were restarted).
 - Taken-over panes are repainted once, right after the first window attaches (herdr's rule: a one-row resize and back), so no half-drawn screen stays — not when each is first shown, which would make the pane redraw and scroll in your face as you switch to it. Panes restored after a hard restart get the same. `tsm redraw [pane] | --all` does it by hand.
 - Works only once the running server has this feature. A server started before it needs one last `tsm restart --hard --when-idle`; after that, plain `tsm restart` always works.

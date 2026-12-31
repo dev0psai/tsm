@@ -232,14 +232,38 @@ export async function attach(opts = {}) {
   });
   sock.write(JSON.stringify({ id: 0, method: "tsm.attach", params: { cols: paneCols(), rows: paneRows(), pane: opts.pane, remote: !!remoteName(), tty: TTY, pid: process.pid } }) + "\n");
 
-  let pending = Buffer.alloc(0), handshake = true;
+  let pending = Buffer.alloc(0), handshake = true, serverInfo = {};
+  /**
+   * After a handoff to newer code (tsm update): replace this process with the new client
+   * (execve: same pid, same terminal, still the foreground job, unlike starting a child)
+   * so the window never runs old code. The server says its version and code folder.
+   * Not on Windows (no execve), not for --machine (the code is on the other machine),
+   * not when TSM_NO_CLIENT_RELOAD=1. Returns true when this process is being replaced.
+   */
+  function reloadIntoServerCode() {
+    const v = serverInfo.version, code = serverInfo.code;
+    if (!v || !code || v === START_VERSION || PLAT.IS_WIN || remoteName() || process.env.TSM_NO_CLIENT_RELOAD === "1") return false;
+    if (typeof process.execve !== "function") return false;
+    const cli = join(code, "bin", "tsm.mjs");
+    const node = [process.execPath, serverInfo.node].find((n) => n && fileExists(n));
+    if (!fileExists(cli) || !node) return false;
+    clog(`reload: client ${START_VERSION} -> ${v} (${cli})`);
+    try {
+      teardown();
+      const argv = [node, ...PLAT.SERVER_NODE_FLAGS, cli, "a", ...(opts.pane ? [opts.pane] : [])];
+      process.execve(node, argv, { ...process.env, TSM_NO_REEXEC: "1" });
+    } catch (e) { clog(`reload failed: ${e.message}`); return false; }
+    return true;
+  }
   sock.on("data", (d) => {
     pending = pending.length ? Buffer.concat([pending, d]) : d;
     if (handshake) {
       const nl = pending.indexOf(10);
       if (nl < 0) return;
       handshake = false;
+      try { serverInfo = JSON.parse(pending.subarray(0, nl).toString("utf8")).result || {}; } catch { serverInfo = {}; }
       pending = pending.subarray(nl + 1);
+      if (opts.reattached && reloadIntoServerCode()) return;
     }
     while (pending.length >= 5) {
       const len = pending.readUInt32BE(1);

@@ -2421,7 +2421,8 @@ function handle(sock) {
       }
       if (m.params?.cols) onClientFrame(c, FRAME.J, Buffer.from(JSON.stringify({ method: "resize", cols: m.params.cols, rows: m.params.rows })));
       c.focus = findPane(m.params?.pane)?.id || order.find((id) => ["blocked", "done"].includes(panes.get(id).state)) || order[0] || null;
-      sock.write(JSON.stringify({ id: m.id, result: { ok: true } }) + "\n");
+      // version + code: a window running older client code reloads itself into this one (client reattach).
+      sock.write(JSON.stringify({ id: m.id, result: { ok: true, version: TSM_VERSION, code: CODE_DIR, node: process.execPath } }) + "\n");
       if (c.focus) focus(c, c.focus); else { broadcast(); sendSnapshot(c); }
       // Imported panes are repainted once, right after the first client attaches (herdr).
       if (!importedNudged) { importedNudged = true; setTimeout(nudgeImportedPanes, 300).unref?.(); }

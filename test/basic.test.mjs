@@ -1550,7 +1550,7 @@ test("tsm open: a session a live agent holds (lock file has its pid) is refused,
   rmSync(f + ".lock", { force: true });
 });
 
-test("handoff with newer client code installed: the window stays attached and says to reattach", () => {
+test("handoff with newer client code installed: the window reloads itself into it (same process, same terminal)", () => {
   if (process.platform === "win32") return;
   const W = mkdtempSync(join(tmpdir(), "tsm-reexec-"));
   for (const d of ["bin", "src", "integrations", "skills"]) cpSync(join(root, d), join(W, d), { recursive: true });
@@ -1579,11 +1579,12 @@ test("handoff with newer client code installed: the window stays attached and sa
   assert.deepEqual(counts, [1, 1, 1], `the same one client stays on the terminal:\n${r.stdout.slice(0, 1500)}`);
   const after = r.stdout.split("---- after")[1] || "";
   assert.match(after, /REEXEC-PANE/, "pane still shown after the handoff");
-  assert.match(after, /tsm 99\.0\.0 installed/, "notice: newer client code installed");
-  assert.match(after, /d, tsm: reload/, "notice says how to load it");
+  assert.doesNotMatch(after, /installed/, "no 'reattach' notice: it reloaded itself");
   const log = readFileSync(join(T, "client.log"), "utf8");
+  assert.match(log, new RegExp(`reload: client ${VER.replace(/\./g, "\\.")} -> 99\\.0\\.0`), log.slice(-800));
+  assert.equal((log.match(/reload: client/g) || []).length, 1, "reloaded once: the second handoff is to the same version");
   const pids = new Set([...log.matchAll(/attach pid (\d+)/g)].map((m) => m[1]));
-  assert.equal(pids.size, 1, "no second client process");
+  assert.equal(pids.size, 1, "the same process (execve keeps the pid): no second client");
   spawnSync(process.execPath, [cli, "stop"], { env: e });
   rmSync(W, { recursive: true, force: true });
 });
