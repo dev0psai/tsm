@@ -2037,6 +2037,45 @@ test("herdr worktree.list / create / open / remove map onto tsm worktree spaces"
   rmSync(R, { recursive: true, force: true });
 });
 
+test("first prompt of a new pane: ta says 'not ready' right after attaching; tsm retries the channel instead of typing (a typed prompt sat unsubmitted)", { skip: process.platform === "win32" && "unix socket test" }, async () => {
+  const T = mkdtempSync(join(tmpdir(), "tsm-notready-"));
+  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "c.json"), TSM_PANE: "" };
+  writeFileSync(join(T, "c.json"), JSON.stringify({ autoStart: false, git: false }));
+  const t = (...a) => { const r = spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 }); return r.stdout; };
+  // The "agent": prints the pane token where the test can read it, then waits for typed input (a typed prompt would land here).
+  const fake = join(T, "fake.js");
+  writeFileSync(fake, `require("fs").writeFileSync(${JSON.stringify(join(T, "tok"))}, process.env.OSC7577_TOKEN || ""); process.stdin.setRawMode?.(true); process.stdin.on("data", (d) => require("fs").appendFileSync(${JSON.stringify(join(T, "typed"))}, d)); setInterval(() => {}, 1e6);`);
+  try {
+    const p = t("new", "-d", "-C", T, "-p", "first prompt", "--", process.execPath, fake).trim();
+    for (let i = 0; i < 50 && !existsSyncFs(join(T, "tok")); i++) await new Promise((r) => setTimeout(r, 100));
+    const token = readFileSync(join(T, "tok"), "utf8");
+    // Attach a channel that answers "not ready" for 700 ms, then takes the prompt.
+    const ch = net.createConnection(join(T, "s.sock"));
+    let buf = "", attempts = 0, took = null; const t0 = Date.now();
+    ch.on("data", (d) => {
+      buf += d; let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const m = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1);
+        if (m.type !== "command") continue;
+        attempts++;
+        if (Date.now() - t0 < 700) ch.write(JSON.stringify({ type: "command_result", id: m.id, ok: false, error: "not ready" }) + "\n");
+        else { took = m.command.message; ch.write(JSON.stringify({ type: "command_result", id: m.id, ok: true }) + "\n"); }
+      }
+    });
+    ch.write(JSON.stringify({ id: 1, method: "tsm.agent.attach", params: { pane: p, token } }) + "\n");
+    // The channel needs a session id before tsm sends the prompt: a hello like ta's.
+    await new Promise((r) => setTimeout(r, 100));
+    ch.write(JSON.stringify({ type: "hello", sessionId: "s-notready", cwd: T, model: "m", version: "0.9.32" }) + "\n");
+    for (let i = 0; i < 60 && took == null; i++) await new Promise((r) => setTimeout(r, 100));
+    ch.destroy();
+    writeFileSync(join(T, "took"), took ?? "");
+    assert.equal(existsSyncFs(join(T, "took")) && readFileSync(join(T, "took"), "utf8"), "first prompt", "the prompt reached the agent through the channel");
+    assert.ok(attempts >= 3, `retried (${attempts} attempts)`);
+    await new Promise((r) => setTimeout(r, 800));
+    assert.ok(!existsSyncFs(join(T, "typed")) || !readFileSync(join(T, "typed"), "utf8").includes("first prompt"), "nothing typed into the pane");
+  } finally { try { t("stop", "--force"); } catch { } rmSync(T, { recursive: true, force: true }); }
+});
+
 test("agent channel end to end: real tim-agent in a pane, prompts/tool calls/Stop/steer from the socket, survives a live restart", { skip: process.platform === "win32" && "unix socket test" }, () => {
   const r = spawnSync(process.execPath, [join(root, "test/agent-e2e.mjs")], { encoding: "utf8", timeout: 240000, env: { ...process.env, TSM_PANE: "" } });
   if (/^SKIP/m.test(r.stdout)) return;

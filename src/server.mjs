@@ -1560,14 +1560,23 @@ async function sendWhenReady(p, prompt) {
   // through it (the same path as typing, but only after the editor takes input).
   // Typing it at bracketed-paste time left it unsubmitted in the box about 1 in 3
   // times (phone test 2026-12-27: the prompt sat at "working", never submitted).
-  for (let i = 0; i < 100 && p.pty; i++) {
+  // ta says "not ready" for a moment after it attaches (its UI is up, its command handler
+  // is not): keep asking, every 200 ms for up to 10 s. Before 0.5.87 the first failure fell
+  // through to typing, and the typed text sat unsubmitted in the box (a phone's first
+  // message was lost, 2026-12-31). Only an agent that never becomes ready,
+  // or refuses for another reason, gets the typed fallback.
+  const tCh = Date.now();
+  for (let i = 0; i < 150 && p.pty; i++) {
     if (agents.list().some((x) => x.pane === p.id && x.sessionId)) {
-      try { await agents.command({ pane: p.id, command: { type: "prompt", message: prompt } }); log("prompt", p.id, "via agent channel"); return; }
-      catch (e) { log("prompt", p.id, "agent channel failed:", e.message); break; }
+      try { await agents.command({ pane: p.id, command: { type: "prompt", message: prompt } }); log("prompt", p.id, `via agent channel after ${Date.now() - tCh}ms`); return; }
+      catch (e) {
+        log("prompt", p.id, "agent channel:", e.message, /not ready/.test(e.message) && Date.now() - tCh < 10000 ? "(retrying)" : "");
+        if (!/not ready/.test(e.message) || Date.now() - tCh >= 10000) break;
+      }
     }
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 200));
     // An agent that never opens a channel (pi, claude, an old ta): fall back below.
-    if (i === 30 && !isTa(p.argv?.[0] ? basename(String(p.argv[0])).replace(/\.(cmd|exe)$/i, "") : "")) break;
+    if (i === 15 && !isTa(p.argv?.[0] ? basename(String(p.argv[0])).replace(/\.(cmd|exe)$/i, "") : "")) break;
   }
   // Ready = the app turned on bracketed paste (pi-tui does this when its
   // editor is live) and output has been quiet for a moment. Plain programs

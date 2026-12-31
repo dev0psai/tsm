@@ -13,12 +13,14 @@ if (!existsSync(TA)) { console.log("SKIP agent-e2e: no tim-agent at", TA); proce
 const TSM = new URL("../bin/tsm.mjs", import.meta.url).pathname;
 const T = mkdtempSync(join(tmpdir(), "tsm-agent-e2e-"));
 let calls = 0;
+const asked = []; // every user message the model was asked about
 const model = createServer((req, res) => {
   let raw = ""; req.on("data", (c) => (raw += c));
   req.on("end", () => {
     calls++;
     const body = JSON.parse(raw);
     const last = body.messages.at(-1);
+    asked.push(typeof last.content === "string" ? last.content : last.content.map((c) => c.text || "").join(""));
     const q = typeof last.content === "string" ? last.content : last.content.map((c) => c.text || "").join("");
     const answer = /times/.test(q) ? "391" : `echo: ${q.slice(0, 40)}`;
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -147,6 +149,16 @@ try {
     return got.filter((e) => e.event?.type === "message_end" && e.event.message?.role === "assistant").map((e) => JSON.stringify(e.event.message.content)).join("");
   })();
   check("prompt + answer through the new server", ans2.includes("391"), ans2.slice(0, 60));
+
+  // 4b. A cold ta with a first prompt (`tsm new -p`, the phone's "new" with a prompt): the
+  // prompt goes through the agent channel and reaches the model. ta answers "not ready"
+  // for a moment after it attaches (2026-12-31: the fallback typed it, unsubmitted).
+  const cold = t("new", "-d", "-C", T, "-p", "cold start prompt 7391", "--", ...paneEnv, process.execPath, TA, "--model", "small").stdout.trim();
+  let coldAsked = false;
+  for (let i = 0; i < 80 && !coldAsked; i++) { await sleep(250); coldAsked = asked.some((q) => /cold start prompt 7391/.test(q)); }
+  const coldScreen = t("capture", cold).stdout;
+  check("cold ta: the first prompt (-p) is submitted, not left in the box", coldAsked && !/cold start prompt 7391\s*$/.test(coldScreen.split("\n").filter((l) => l.trim()).at(-1) || ""), `asked: ${coldAsked}`);
+  t("kill", cold);
 
   // 5. Bad token is refused; unknown command type refused.
   const bad = await new Promise((res) => { const x = net.createConnection(env.TSM_SOCKET); let xb = ""; x.on("data", (d) => { xb += d; if (xb.includes("\n")) { x.destroy(); res(JSON.parse(xb)); } }); x.on("connect", () => x.write(JSON.stringify({ id: "b", method: "tsm.agent.attach", params: { pane, token: "nope" } }) + "\n")); });
