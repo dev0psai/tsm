@@ -2034,6 +2034,24 @@ test("config: a byte-order mark is skipped; a relay set while running is used at
   t("stop"); rmSync(T, { recursive: true, force: true });
 });
 
+test("status line keeps the pane's state when the pane holds a picture (marker mode: a short image hint next to it)", () => {
+  const T = mkdtempSync(join(tmpdir(), "tsm-imgstatus-"));
+  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "config.json"), TSM_PANE: "" };
+  writeFileSync(join(T, "config.json"), JSON.stringify({ autoStart: false, git: false, images: "marker" }));
+  const t = (...a) => spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 });
+  // A 1x1 PNG over the Kitty graphics protocol, then a marker line.
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  writeFileSync(join(T, "pic.mjs"), `process.stdout.write("\\u001b_Ga=T,f=100,q=2,c=2,r=1;${png}\\u001b\\\\\\r\\nPIC-DONE\\r\\n"); setInterval(() => {}, 1e6);`);
+  const a = t("new", "-d", "-C", T, "--", process.execPath, join(T, "pic.mjs")).stdout.trim();
+  assert.equal(t("wait-output", a, "PIC-DONE", "--timeout", "15").status, 0);
+  const out = spawnSync(process.execPath, [join(root, "test/drive.mjs"), "a", a], { env: { ...e, STEPS: JSON.stringify([{ sleep: 1500, show: "s" }]), COLS: "120", ROWS: "20" }, encoding: "utf8", timeout: 30000 }).stdout;
+  const status = out.split("\n").filter(Boolean).at(-1) || "";
+  assert.match(status, new RegExp(`(idle|done)\\s+${a}`), "the pane's state and id are on the status line: " + status);
+  assert.match(status, /🖼 C-\\ i/, "with the short picture hint: " + status);
+  assert.doesNotMatch(status, /prefix i opens it/);
+  t("stop"); rmSync(T, { recursive: true, force: true });
+});
+
 test("tsm.seen: a finished turn seen elsewhere (the phone opened its chat) turns done -> idle; no-op otherwise", async () => {
   const a = tsm("new", "-d", "-n", "seen-a", "--", "sleep", "120").stdout.trim();
   await rpc("pane.report_agent", { pane_id: a, agent: "fake", state: "working" });

@@ -1159,8 +1159,8 @@ export async function attach(opts = {}) {
   }
   function imageMarker() {
     const ims = images.get(focus); if (!ims?.length || config.images === "off") return "";
-    const last = ims[ims.length - 1];
-    return `${fg(T.accent)}🖼 image ${last.w && last.h ? last.w + "×" + last.h : ""} · prefix i opens it${ESC}[0m`;
+    if (inlineImages()) return ""; // drawn in the pane: nothing to point at
+    return `  ${fg(T.accent)}🖼 ${keyName(config.prefix)} i${fg(T.dim)}`;
   }
   function openImage() {
     const ims = images.get(focus); if (!ims?.length) return;
@@ -1187,7 +1187,6 @@ export async function attach(opts = {}) {
       const x = strWidth(label);
       hits.push({ y: rows - 1, x0: x, x1: x + 9, act: "approve", btn: 0 }, { y: rows - 1, x0: x + 10, x1: x + 16, act: "deny", btn: 0 });
     }
-    else if (images.get(focus)?.length && config.images !== "off") left = imageMarker();
     else if (prefixArmed) left = `${fg(T.accent)} ${keyName(config.prefix)} …`;
     else if (copy) {
       const b = bufOf(mirror);
@@ -1197,7 +1196,10 @@ export async function attach(opts = {}) {
     else if (scroll) left = `${fg(T.working)} SCROLL ↑↓ PgUp PgDn g G · q exit`;
     else if (flash) left = `${fg(T.text)} ${flash}`;
     else if (pendingWs && !panes.some((q) => q.ws === pendingWs)) left = `${fg(T.dim)} empty space ${wss.find((w) => w.id === pendingWs)?.name || ""} — Enter new agent · s shell · r resume · x close`;
-    else if (p) left = `${fg(stateColor(p.state))} ${stateGlyph(p.state)} ${p.state}${fg(T.dim)}  ${p.id}${p.sessionId ? " · " + p.sessionId.slice(0, 8) : ""}  ${p.cwd || ""}${p.title ? "  — " + p.title : ""}`;
+    // The pane's state always shows; a pane that holds pictures adds a short "🖼 prefix i" after the
+    // pane id (before 0.5.77 the picture line replaced the whole status for good, so any pane that
+    // ever showed a picture lost its state). Marker mode only: inline pictures are on screen already.
+    else if (p) left = `${fg(stateColor(p.state))} ${stateGlyph(p.state)} ${p.state}${fg(T.dim)}  ${p.id}${p.sessionId ? " · " + p.sessionId.slice(0, 8) : ""}${imageMarker()}  ${p.cwd || ""}${p.title ? "  — " + p.title : ""}`;
     else left = `${fg(T.dim)} no panes — Enter new agent · r resume · q quit`;
     // Right side: the active prefix (all of them, so a prefix another app
     // grabs, like 1Password's Ctrl+\ on Windows, is not a mystery) as a help
