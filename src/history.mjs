@@ -79,6 +79,7 @@ export class History {
  * apps) has no scrollback, so it never adds rows.
  */
 export function attachHistory(vt, hist) {
-  const d = vt.onScrolledOff((row) => hist.push(rowToSgr(row.cells()), row.wrapped));
+  // row.sgr(): the engine's fast path (no cell objects); rowToSgr(cells) otherwise.
+  const d = vt.onScrolledOff((row) => hist.push(row.sgr ? row.sgr() : rowToSgr(row.cells()), row.wrapped));
   return () => d.dispose();
 }

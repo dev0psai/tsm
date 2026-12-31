@@ -1304,6 +1304,44 @@ test("history lines are flat strings (a per-character rope kept ~200 MB for 32 p
   assert.ok(perRow < 600, `~${Math.round(perRow)} bytes of heap per 160-char row (a rope is ~5000)`);
 });
 
+test("history fast path (row.sgr) = rowToSgr(row.cells()) on colours, wide chars, emoji, combining, fuzz; flat strings", async () => {
+  const { loadEngine, createVT, rowToSgr } = await import(join(root, "src/vt.mjs"));
+  const v8 = await import("node:v8");
+  await loadEngine();
+  const check = (cols, text) => new Promise((done) => {
+    const vt = createVT({ cols, rows: 4, scrollback: 0 });
+    const fast = [], slow = [];
+    vt.onScrolledOff((row) => { assert.ok(row.sgr, "the xterm engine offers row.sgr()"); fast.push(row.sgr()); slow.push(rowToSgr(row.cells())); });
+    vt.write(text + "\r\n".repeat(8), () => { vt.dispose?.(); done({ fast, slow }); });
+  });
+  const samples = ["plain", "\x1b[31mred\x1b[0m and \x1b[1;32mbold green\x1b[0m end   ", "\x1b[38;5;200m256\x1b[48;2;10;20;30m rgb bg\x1b[0m",
+    "wide 日本語テキスト ok", "emoji 👍🏽 👨‍👩‍👧 🇺🇦", "combining e\u0301 a\u0308", "\x1b[4:3mcurly\x1b[0m \x1b[58;2;255;0;0;4mcoloured ul\x1b[0m",
+    "\x1b[7minv\x1b[27m \x1b[9mstrike\x1b[29m \x1b[3mital\x1b[23m \x1b[2mdim\x1b[22m \x1b[5mblink\x1b[25m \x1b[8mhid\x1b[28m",
+    "\x1b[44m   bg spaces   \x1b[0m", "x".repeat(75), "\x1b]8;;https://e.com\x1b\\link\x1b]8;;\x1b\\ after", "", "tab\tsep\tcols",
+    "\x1b[31mred to the end\x1b[K", "\x1b[90mbright\x1b[97;104mbright fg/bg\x1b[0m", "日本語".repeat(12)];
+  let r = await check(60, samples.join("\r\n"));
+  assert.ok(r.fast.length >= samples.length);
+  assert.deepEqual(r.fast, r.slow);
+  // Fuzz: SGR changes anywhere (also between a wide char's halves), cursor moves, erase, several scripts.
+  const chars = ["a", "Z", " ", "日", "語", "👍", "é", "e\u0301", "\t", "ß", "—", "🇺🇦"];
+  const sgrs = ["\x1b[0m", "\x1b[31m", "\x1b[1m", "\x1b[4m", "\x1b[4:3m", "\x1b[58;5;9m", "\x1b[38;2;1;2;3m", "\x1b[48;5;100m", "\x1b[7m", "\x1b[22;24m", "\x1b[39;49m", "\x1b[2m", "\x1b[9m", "\x1b[K", "\x1b[3D", "\x1b[5C"];
+  let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  let s = ""; for (let i = 0; i < 40000; i++) { const k = rnd(10); s += k < 2 ? sgrs[rnd(sgrs.length)] : k === 2 && rnd(5) === 0 ? "\r\n" : chars[rnd(chars.length)]; }
+  r = await check(47, s);
+  assert.ok(r.fast.length > 1000);
+  const bad = r.fast.findIndex((f, i) => f !== r.slow[i]);
+  assert.equal(bad, -1, bad < 0 ? "" : `row ${bad}:\n${JSON.stringify(r.slow[bad])}\n${JSON.stringify(r.fast[bad])}`);
+  // Kept rows are flat strings (not ropes / slices of a big buffer): heap per row close to its text.
+  const vt = createVT({ cols: 160, rows: 4, scrollback: 0 });
+  const keep = []; vt.onScrolledOff((row) => keep.push(row.sgr()));
+  const line = "\x1b[32m" + "abcdefghij" + "\x1b[0m" + "k".repeat(140) + "\r\n";
+  globalThis.gc?.(); const before = v8.getHeapStatistics().used_heap_size;
+  await new Promise((done) => vt.write(line.repeat(20000), done));
+  globalThis.gc?.();
+  const perRow = (v8.getHeapStatistics().used_heap_size - before) / keep.length;
+  assert.ok(keep.length > 19000 && perRow < 700, `${keep.length} rows, ~${Math.round(perRow)} bytes of heap per row`);
+});
+
 test("layout gap: extra blank cells around each divider, panes still fill the area", async () => {
   const L = await import("../src/layout.mjs");
   const t = L.split(L.split("p1", "p1", "p2", "h"), "p2", "p3", "v");

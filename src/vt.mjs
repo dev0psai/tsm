@@ -18,7 +18,8 @@
 //   vt.onApc(fn)                   fn(data) for APC sequences (ESC _ ... ST): kitty graphics
 //   vt.onCsi({prefix, final}, fn)  fn(params[]) -> true = consumed (kitty keyboard)
 //   vt.onScrolledOff(fn)           fn(row) for each row leaving the live scrollback
-//                                  of the normal screen (row = { cells(), wrapped })
+//                                  of the normal screen (row = { cells(), wrapped, sgr()? })
+//                                  sgr(): optional, = rowToSgr(cells()) but faster
 //   vt.modes                       { bracketedPaste, appCursorKeys, appKeypad,
 //                                    mouse: "none"|"x10"|"vt200"|"drag"|"any",
 //                                    mouseSgr, focusEvents, cursorHidden, altScreen,

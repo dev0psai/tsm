@@ -2,7 +2,7 @@
 // or private, is in this file.
 import xterm from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
-import { A } from "./vt.mjs";
+import { A, sgrOf, rowToSgr } from "./vt.mjs";
 
 const MOUSE = { none: "none", x10: "x10", vt200: "vt200", drag: "drag", any: "any" };
 
@@ -166,7 +166,7 @@ export function createVT({ cols, rows, scrollback = 200 }) {
         for (let k = amount; k >= 1; k--) {
           const raw = arr[((lines._startIndex - k) % max + max) % max];
           if (!raw) continue;
-          fn({ wrapped: !!raw.isWrapped, cells: () => cellsOfRaw(raw, term.cols, cell) });
+          fn({ wrapped: !!raw.isWrapped, cells: () => cellsOfRaw(raw, term.cols, cell), sgr: () => sgrOfRaw(raw, term.cols, cell) });
         }
       });
     },
@@ -174,6 +174,60 @@ export function createVT({ cols, rows, scrollback = 200 }) {
     get xterm() { return term; },
   };
   return vt;
+}
+
+// rowToSgr(cellsOfRaw(raw)) without a cell object per column: reads xterm's cell array
+// (3 numbers per cell: content, fg, bg) and works out the colours only when fg/bg change.
+// Same output as the slow path (a test compares them). A 50 MB burst spent half the
+// server's time making cell objects for rows that scroll into history.
+const CP_MASK = 0x1fffff, COMBINED = 0x200000, HAS_EXT = 0x10000000;
+function sgrOfRaw(raw, cols, cell) {
+  const data = raw._data;
+  if (!data || typeof raw.loadCell !== "function") return rowToSgr(cellsOfRaw(raw, cols, cell));
+  // Trailing never-written cells: no char, width 1, default colours and attributes.
+  let end = Math.min(cols, raw.length);
+  while (end > 0) { const i = 3 * (end - 1); if ((data[i] & (CP_MASK | COMBINED)) || (data[i] >>> 22) !== 1 || data[i + 1] || data[i + 2]) break; end--; }
+  // The row is written as UTF-16 code units into one reusable buffer and becomes a string
+  // in one step: a flat string, no per-character strings or ropes for the GC (both cost
+  // more than the parsing itself in a 50 MB burst).
+  if (buf.length < end * 4 + 64) buf = new Uint16Array(end * 4 + 64);
+  let n = 0, prev = "", pfg = -1, pbg = -1;
+  const put = (str) => { if (n + str.length + 8 > buf.length) { const b = new Uint16Array((n + str.length) * 2 + 64); b.set(buf.subarray(0, n)); buf = b; } for (let k = 0; k < str.length; k++) buf[n++] = str.charCodeAt(k); };
+  for (let x = 0; x < end; x++) {
+    const i = 3 * x, content = data[i], fg = data[i + 1], bg = data[i + 2];
+    if ((content >>> 22) === 0) continue; // second half of a wide character
+    if (fg !== pfg || bg !== pbg || (bg & HAS_EXT)) {
+      raw.loadCell(x, cell._cell ?? cell);
+      const sgr = sgrOf(cellOf(cell)); pfg = fg; pbg = bg;
+      if (sgr !== prev) { put(`\x1b[0${sgr}m`); prev = sgr; }
+    }
+    if (n + 8 > buf.length) put("");
+    if (content & COMBINED) put(raw._combined[x] || " ");
+    else {
+      const cp = content & CP_MASK;
+      if (!cp) buf[n++] = 32;
+      else if (cp < 0x10000) buf[n++] = cp;
+      else { buf[n++] = 0xd800 + ((cp - 0x10000) >> 10); buf[n++] = 0xdc00 + ((cp - 0x10000) & 0x3ff); }
+    }
+  }
+  if (prev) put("\x1b[0m");
+  return decodeU16(buf, n);
+}
+let buf = new Uint16Array(1024);
+// String.fromCharCode in slices (argument count limit); one slice for normal rows.
+function decodeU16(b, n) {
+  if (n <= 8192) return String.fromCharCode.apply(null, b.subarray(0, n));
+  const parts = [];
+  for (let k = 0; k < n; k += 8192) parts.push(String.fromCharCode.apply(null, b.subarray(k, Math.min(n, k + 8192))));
+  return parts.join("");
+}
+function cellOf(cell) {
+  return {
+    fg: cell.isFgRGB() ? { rgb: cell.getFgColor() } : cell.isFgPalette() ? { p: cell.getFgColor() } : null,
+    bg: cell.isBgRGB() ? { rgb: cell.getBgColor() } : cell.isBgPalette() ? { p: cell.getBgColor() } : null,
+    attrs: (cell.isBold() ? A.bold : 0) | (cell.isDim() ? A.dim : 0) | (cell.isItalic() ? A.italic : 0) | (cell.isUnderline() ? A.underline : 0)
+      | (cell.isBlink() ? A.blink : 0) | (cell.isInverse() ? A.inverse : 0) | (cell.isInvisible() ? A.invisible : 0) | (cell.isStrikethrough() ? A.strike : 0),
+  };
 }
 
 // Internal BufferLine (not the public IBufferLine): load each cell into `cell`.
