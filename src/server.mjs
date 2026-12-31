@@ -1742,7 +1742,17 @@ async function api(method, a = {}, client) {
       if (!p) throw new Error(`no pane ${a.pane}`);
       return await processInfo(p);
     }
-    case "tsm.ws.rename": { const w = findWs(a.ws); if (!w) throw new Error(`no workspace ${a.ws}`); w.name = a.name || wsName(w.cwd); w.autoName = !a.name; emit("workspace.renamed", { workspace_id: w.id, name: w.name }); broadcast(); saveSoon(); return { ok: true }; }
+    case "tsm.ws.rename": {
+      const w = findWs(a.ws); if (!w) throw new Error(`no workspace ${a.ws}`);
+      const old = w.name;
+      w.name = a.name || wsName(w.cwd); w.autoName = !a.name;
+      // The pane of a one-pane space that carried the space's old name goes by the new one: its
+      // own name wins in the agents list and the window title, so "harness" stayed after the
+      // space was renamed "ta" (2026-12-31). A pane named something else keeps its name.
+      const ps = order.map((id) => panes.get(id)).filter((p) => p?.ws === w.id && !p.scratch);
+      if (ps.length === 1 && ps[0].name && ps[0].name === old) ps[0].name = "";
+      emit("workspace.renamed", { workspace_id: w.id, name: w.name }); broadcast(); saveSoon(); return { ok: true };
+    }
     // ---- git worktrees (herdr worktree list/create/open/remove) ----
     // A worktree is a normal space whose folder is a linked checkout of a repo;
     // it sits right under its repo's space in the sidebar.

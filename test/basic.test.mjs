@@ -2082,6 +2082,18 @@ test("two windows of different sizes on one pane: the one you type in decides it
   t("stop"); rmSync(T, { recursive: true, force: true });
 });
 
+test("renaming a one-pane space also renames its pane when the pane carried the space's old name", () => {
+  const w = tsm("ws", "new", "harness-x", "--no-pane").stdout.trim();
+  const a = tsm("new", "-w", w, "-d", "-n", "harness-x", "--", "sleep", "60").stdout.trim();
+  tsm("ws", "rename", w, "ta-x");
+  assert.equal(JSON.parse(tsm("get", a, "--json").stdout).name, "", "the pane's old name is dropped: it goes by the space (ta-x)");
+  // A pane named something of its own keeps it.
+  tsm("rename", a, "my own");
+  tsm("ws", "rename", w, "ta-y");
+  assert.equal(JSON.parse(tsm("get", a, "--json").stdout).name, "my own");
+  tsm("kill", a); tsm("ws", "close", w);
+});
+
 test("tsm.seen: a finished turn seen elsewhere (the phone opened its chat) turns done -> idle; no-op otherwise", async () => {
   const a = tsm("new", "-d", "-n", "seen-a", "--", "sleep", "120").stdout.trim();
   await rpc("pane.report_agent", { pane_id: a, agent: "fake", state: "working" });
