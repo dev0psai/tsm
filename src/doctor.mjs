@@ -60,7 +60,7 @@ export function checkConfig(file = CONFIG_FILE) {
   const out = [];
   if (!existsSync(file)) return out;
   let raw;
-  try { raw = JSON.parse(readFileSync(file, "utf8")); } catch (e) { return [{ level: "error", path: file, msg: `not valid JSON: ${e.message}` }]; }
+  try { raw = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch (e) { return [{ level: "error", path: file, msg: `not valid JSON: ${e.message}` }]; }
   if (typeOf(raw) !== "object") return [{ level: "error", path: file, msg: "must be a JSON object" }];
   const known = Object.keys(TYPES);
   for (const [k, v] of Object.entries(raw)) {

@@ -73,7 +73,12 @@ function defaultHostName(config) {
   return os.hostname().replace(/\.local$/, "");
 }
 
-export function makeRemote({ log, sock, dir, config, version, hostName = defaultHostName(config) }) {
+export function makeRemote({ log, sock, dir, config: config0, getConfig, version, hostName: hostName0 }) {
+  // The live config (getConfig): a relay set after the server started (tsm.config.set, an edited
+  // config.json + tsm reload) is used without a restart. Before, the object from startup was kept,
+  // so "tsm pair" kept saying "no relay configured" (a Windows machine, 2026-12-31).
+  const cfg = () => (getConfig ? getConfig() : config0) || {};
+  const hostNameOf = () => hostName0 || defaultHostName(cfg());
   const file = join(dir, "remote.json");
   let st = load();
   let ws = null, up = false, backoff = 1000, timer = null, stopped = false;
@@ -88,14 +93,14 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
     writeFileSync(file, JSON.stringify(st, null, 2));
     try { chmodSync(file, 0o600); } catch { }
   }
-  const relayUrl = () => config.relay || st?.relay || "";
+  const relayUrl = () => cfg().relay || st?.relay || "";
 
   function ensureIdentity() {
     if (!st) st = {};
     if (!st.hostId) st.hostId = b64u(randomBytes(16));
     if (!st.hostSecret) st.hostSecret = b64u(randomBytes(32));
     if (!st.phones) st.phones = {};
-    if (config.relay) st.relay = config.relay;
+    if (cfg().relay) st.relay = cfg().relay;
     save();
   }
 
@@ -124,7 +129,7 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
       const p = m.params || {};
       switch (m.method) {
         case "hello":
-          return reply({ host: hostName, version, platform: process.platform });
+          return reply({ host: hostNameOf(), version, platform: process.platform });
         case "sessions": {
           // Every pane with an agent: name, space, state, session; live channel or not.
           const [ls, ag] = await Promise.all([call("tsm.list"), call("tsm.agent.list")]);
@@ -135,7 +140,7 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
             sessionId: chan.get(x.id)?.sessionId || x.sessionId || null, model: chan.get(x.id)?.model || x.model || null,
             live: chan.has(x.id), changed: x.changed || null, msg: x.msg || null, first: x.first || null, last: x.last || null,
           }));
-          return reply({ host: hostName, sessions: list });
+          return reply({ host: hostNameOf(), sessions: list });
         }
         case "stream": return reply(await openStream(phoneId, String(p.pane), Number(p.since) || 0));
         case "unstream": closeStream(phoneId, String(p.pane)); return reply({ ok: true });
@@ -156,7 +161,7 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
         case "new": {
           // A new ta pane in its own space (or an existing one), optionally with a first prompt.
           // The configured agent profile (config "phoneProfile", else defaultProfile).
-          const r = await call("tsm.new", { profile: config.phoneProfile || config.defaultProfile || "tim", cwd: p.cwd || undefined, name: p.name || undefined, ws: p.space || undefined, newWs: !p.space, wsName: p.name || undefined, focus: false, prompt: p.prompt || undefined });
+          const r = await call("tsm.new", { profile: cfg().phoneProfile || cfg().defaultProfile || "tim", cwd: p.cwd || undefined, name: p.name || undefined, ws: p.space || undefined, newWs: !p.space, wsName: p.name || undefined, focus: false, prompt: p.prompt || undefined });
           return reply({ pane: r.pane.id });
         }
         default: throw new Error(`unknown method ${m.method}`);
@@ -259,7 +264,7 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
     st.phones[phoneId] = { name, key: b64u(key), added: new Date().toISOString() };
     save();
     log("remote: paired phone", phoneId, name);
-    return { phoneId, uri: pairUri({ relay: relayUrl(), hostId: st.hostId, phoneId, key, name: hostName }) };
+    return { phoneId, uri: pairUri({ relay: relayUrl(), hostId: st.hostId, phoneId, key, name: hostNameOf() }) };
   }
 
   function unpair(phoneId) {
@@ -277,7 +282,7 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
   function notify(n) {
     if (!up || !st?.phones) return 0;
     let sent = 0;
-    const note = { push: "notify", ...n, host: hostName, at: Date.now() };
+    const note = { push: "notify", ...n, host: hostNameOf(), at: Date.now() };
     for (const [id, ph] of Object.entries(st.phones)) {
       if (phonesOnline.has(id)) { toPhone(id, note); sent++; continue; }
       // Not connected (Android killed the app): the relay wakes it through FCM. The box is
@@ -295,6 +300,8 @@ export function makeRemote({ log, sock, dir, config, version, hostName = default
   });
 
   function start(again) { if (again) stopped = false; if (st?.hostId && relayUrl() && !ws) connect(); }
+  /** The config changed (tsm.config.set, tsm reload): connect when a relay was just set. */
+  function reconfigure() { if (!stopped && st?.hostId && relayUrl() && !ws) connect(); }
   function stop() { stopped = true; clearTimeout(timer); try { ws?.close(); } catch { } for (const id of [...streams.keys()]) closeAll(id); }
-  return { start, stop, pair, unpair, status, notify };
+  return { start, stop, pair, unpair, status, notify, reconfigure };
 }

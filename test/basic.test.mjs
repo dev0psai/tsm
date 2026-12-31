@@ -2014,6 +2014,26 @@ test("remote boxes: seal/open round trip, tamper and wrong key rejected", async 
   assert.throws(() => open(k, raw.toString("base64url")));
   assert.throws(() => open(randomBytes(32), box));
 });
+test("config: a byte-order mark is skipped; a relay set while running is used at once (no restart)", async () => {
+  const T = mkdtempSync(join(tmpdir(), "tsm-bomcfg-"));
+  const cfgFile = join(T, "config.json");
+  // A config with a BOM, as Windows editors / PowerShell write it.
+  writeFileSync(cfgFile, "\uFEFF" + JSON.stringify({ autoStart: false, git: false, hostName: "bom-host" }));
+  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: cfgFile, TSM_PANE: "" };
+  const t = (...a) => spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 });
+  const call = (method, params) => new Promise((res, rej) => { const s = net.createConnection(e.TSM_SOCKET); let b = ""; s.on("data", (d) => { b += d; if (b.includes("\n")) { s.destroy(); const m = JSON.parse(b); m.error ? rej(new Error(m.error.message || m.error)) : res(m.result); } }); s.on("error", rej); s.write(JSON.stringify({ id: 1, method, params }) + "\n"); });
+  t("new", "-d", "--", "sleep", "60");
+  const r = t("doctor");
+  assert.doesNotMatch(r.stdout + r.stderr, /bad config|not valid JSON/, "BOM config parses");
+  // No relay yet: pair fails; set one through tsm.config.set; the running server now knows it.
+  await assert.rejects(call("tsm.remote.pair", {}), /no relay configured/);
+  await call("tsm.config.set", { key: "relay", value: "http://127.0.0.1:9" });
+  const st = await call("tsm.remote.status", {});
+  assert.match(JSON.stringify(st), /127\.0\.0\.1:9/, "status shows the relay set at runtime: " + JSON.stringify(st));
+  await assert.rejects(call("tsm.remote.pair", {}), /not reachable/, "pair now tries that relay (unreachable here), not 'no relay configured'");
+  t("stop"); rmSync(T, { recursive: true, force: true });
+});
+
 test("tsm.seen: a finished turn seen elsewhere (the phone opened its chat) turns done -> idle; no-op otherwise", async () => {
   const a = tsm("new", "-d", "-n", "seen-a", "--", "sleep", "120").stdout.trim();
   await rpc("pane.report_agent", { pane_id: a, agent: "fake", state: "working" });

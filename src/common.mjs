@@ -127,7 +127,9 @@ function merge(a, b) {
 export function loadConfig() {
   if (!existsSync(CONFIG_FILE)) return DEFAULT_CONFIG;
   try {
-    return merge(DEFAULT_CONFIG, JSON.parse(readFileSync(CONFIG_FILE, "utf8")));
+    // A leading byte-order mark is skipped: Windows editors and PowerShell's Set-Content -Encoding UTF8
+    // write one, and JSON.parse failed on it ("Unexpected token '?'"): tsm ran on defaults (a Windows machine, 2026-12-31).
+    return merge(DEFAULT_CONFIG, JSON.parse(readFileSync(CONFIG_FILE, "utf8").replace(/^\uFEFF/, "")));
   } catch (e) {
     process.stderr.write(`tsm: bad config ${CONFIG_FILE}: ${e.message}\n`);
     return DEFAULT_CONFIG;

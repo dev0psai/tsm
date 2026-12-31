@@ -1229,7 +1229,7 @@ async function herdr(method, params) {
 
 let cellSize = { w: 9, h: 18 }; // pixels per cell of the attached terminal (client's CSI 16 t), pi-tui's default until one says
 const agents = makeAgents({ log, findPane: (id) => findPane(id), panes });
-const remote = makeRemote({ log, sock: SOCK, dir: TSM_DIR, config, version: TSM_VERSION });
+const remote = makeRemote({ log, sock: SOCK, dir: TSM_DIR, getConfig: () => config, version: TSM_VERSION });
 /**
  * Turns of a pi/ta session file, read from its tail: {role, text} for
  * user/assistant text, {role:"tool", name, args, isError} for tool calls.
@@ -2225,7 +2225,7 @@ async function api(method, a = {}, client) {
       const j = Math.max(0, Math.min(order.length - 1, i + a.delta));
       order.splice(i, 1); order.splice(j, 0, a.pane); broadcast(); saveSoon(); return { ok: true };
     }
-    case "tsm.reload": config = loadConfig(); for (const c of clients) if (c.binary) c.json({ type: "config" }); return { ok: true };
+    case "tsm.reload": config = loadConfig(); remote.reconfigure(); for (const c of clients) if (c.binary) c.json({ type: "config" }); return { ok: true };
     case "tsm.doctor": { const { checkConfig } = await import("./doctor.mjs"); const p = checkConfig(); return { problems: p.length, list: p }; }
     case "tsm.config.set": {
       // One setting (dotted path, e.g. "sidebar.git") written to the config
@@ -2233,7 +2233,7 @@ async function api(method, a = {}, client) {
       const path = String(a.key || "").split(".").filter(Boolean);
       if (!path.length || path.some((k) => k === "__proto__" || k === "constructor" || k === "prototype")) throw new Error("bad key");
       let raw = {};
-      if (existsSync(CONFIG_FILE)) { try { raw = JSON.parse(readFileSync(CONFIG_FILE, "utf8")); } catch (e) { throw new Error(`config is not valid JSON, not touching it: ${e.message}`); } }
+      if (existsSync(CONFIG_FILE)) { try { raw = JSON.parse(readFileSync(CONFIG_FILE, "utf8").replace(/^\uFEFF/, "")); } catch (e) { throw new Error(`config is not valid JSON, not touching it: ${e.message}`); } }
       let o = raw;
       for (const k of path.slice(0, -1)) { if (typeof o[k] !== "object" || o[k] === null || Array.isArray(o[k])) o[k] = {}; o = o[k]; }
       if (a.value === null || a.value === undefined) delete o[path[path.length - 1]]; else o[path[path.length - 1]] = a.value;
@@ -2242,6 +2242,7 @@ async function api(method, a = {}, client) {
       writeFileSync(tmp, JSON.stringify(raw, null, 2) + "\n");
       renameSync(tmp, CONFIG_FILE);
       config = loadConfig();
+      remote.reconfigure(); // a relay set now connects at once (no restart)
       for (const c of clients) if (c.binary) c.json({ type: "config" });
       broadcast();
       return { ok: true, key: path.join("."), value: a.value ?? null };
