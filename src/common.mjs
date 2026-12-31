@@ -57,12 +57,11 @@ export const DEFAULT_CONFIG = {
   border: "line", gap: 0,
   // The scratch terminal (prefix f) starts this profile; default: the user's shell.
   scratchProfile: "",
-  // Images panes send with the Kitty graphics protocol. "marker" (default):
-  // a marker in the status row, prefix i opens the image in the system
-  // viewer. "inline": also draw it inside the pane when the outer terminal
-  // speaks Kitty graphics (Ghostty, Kitty); experimental. "off": ignore them.
-  // ("open" is the old name of "marker".)
-  images: "marker",
+  // Pictures panes send (Kitty graphics). "inline" (default): drawn in the pane, moving with
+  // their text, on terminals that can (Ghostty / Kitty: Kitty graphics; Windows Terminal: Sixel);
+  // elsewhere nothing is drawn. "marker": not drawn. Either way prefix i opens the last one in
+  // the system viewer. "off": ignored. ("open" is the old name of "marker".)
+  images: "inline",
   // Below this many columns the window collapses to one pane with a one-row
   // switcher on top (phone / `tsm --machine` from a narrow terminal). 0 = off.
   mobileBelow: 60,

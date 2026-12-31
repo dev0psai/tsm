@@ -2034,7 +2034,7 @@ test("config: a byte-order mark is skipped; a relay set while running is used at
   t("stop"); rmSync(T, { recursive: true, force: true });
 });
 
-test("status line keeps the pane's state when the pane holds a picture (marker mode: a short image hint next to it)", () => {
+test("status line keeps the pane's state when the pane holds a picture (no picture hint)", () => {
   const T = mkdtempSync(join(tmpdir(), "tsm-imgstatus-"));
   const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "config.json"), TSM_PANE: "" };
   writeFileSync(join(T, "config.json"), JSON.stringify({ autoStart: false, git: false, images: "marker" }));
@@ -2047,8 +2047,38 @@ test("status line keeps the pane's state when the pane holds a picture (marker m
   const out = spawnSync(process.execPath, [join(root, "test/drive.mjs"), "a", a], { env: { ...e, STEPS: JSON.stringify([{ sleep: 1500, show: "s" }]), COLS: "120", ROWS: "20" }, encoding: "utf8", timeout: 30000 }).stdout;
   const status = out.split("\n").filter(Boolean).at(-1) || "";
   assert.match(status, new RegExp(`(idle|done)\\s+${a}`), "the pane's state and id are on the status line: " + status);
-  assert.match(status, /🖼 C-\\ i/, "with the short picture hint: " + status);
-  assert.doesNotMatch(status, /prefix i opens it/);
+  assert.doesNotMatch(status, /🖼|image \d|prefix i opens it/, "no picture hint: " + status);
+  t("stop"); rmSync(T, { recursive: true, force: true });
+});
+
+test("two windows of different sizes on one pane: the one you type in decides its size (herdr foreground client), no fight", () => {
+  const T = mkdtempSync(join(tmpdir(), "tsm-twowin-"));
+  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "config.json"), TSM_PANE: "" };
+  writeFileSync(join(T, "config.json"), JSON.stringify({ autoStart: false, git: false }));
+  const t = (...a) => spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 });
+  // Counts the size changes it sees.
+  writeFileSync(join(T, "sz.mjs"), `let n = 0; process.stdout.on("resize", () => { n++; process.stdout.write("RESIZE " + n + " " + process.stdout.columns + "x" + process.stdout.rows + "\\r\\n"); }); setInterval(() => {}, 1e6);`);
+  const a = t("new", "-d", "-C", T, "--", process.execPath, join(T, "sz.mjs")).stdout.trim();
+  const size = () => { const s = JSON.parse(t("get", a, "--json").stdout).size; return `${s.ptyCols}x${s.ptyRows}`; };
+  // Window A: 160x40, attached first and kept open; window B: 120x30 attached later; then A types.
+  const { spawn } = require("node:child_process");
+  const big = spawn(process.execPath, [join(root, "test/drive.mjs"), "a", a], { env: { ...e, STEPS: JSON.stringify([{ sleep: 6000 }, { keys: "x", sleep: 2500 }]), COLS: "160", ROWS: "40" } });
+  spawnSync("sleep", ["2"]);
+  const sBig = size();
+  const small = spawn(process.execPath, [join(root, "test/drive.mjs"), "a", a], { env: { ...e, STEPS: JSON.stringify([{ sleep: 4000 }]), COLS: "120", ROWS: "30" } });
+  spawnSync("sleep", ["2.5"]);
+  const afterSmall = size(); // measured while window B is open (it closes after 4 s)
+  spawnSync("sleep", ["4"]);                 // A types at ~6 s (B is closed by then)
+  const afterType = size();
+  big.kill(); small.kill();
+  const cap = t("capture", a, "--all").stdout;
+  const n = Math.max(0, ...[...cap.matchAll(/RESIZE (\d+)/g)].map((m) => Number(m[1])));
+  const sizes = [...cap.matchAll(/RESIZE \d+ (\d+x\d+)/g)].map((m) => m[1]);
+  // sidebar 30 + border 1: pane area = cols - 31, rows - 1 (status) - 1 (tab bar)
+  assert.equal(sBig, "129x38", "window A sizes the pane");
+  assert.equal(afterSmall, "89x28", "window B attached: it is the foreground one now");
+  assert.equal(afterType, "129x38", "typing in window A makes it the foreground one again");
+  assert.ok(n <= 6, `a few size changes, not a fight: ${n} (${sizes.join(" ")})`);
   t("stop"); rmSync(T, { recursive: true, force: true });
 });
 

@@ -207,6 +207,20 @@ function removeWs(id, killPanes) {
   broadcast(); saveSoon();
 }
 let size = { cols: 120, rows: 40 }; // full pane area of the last-resized client
+/**
+ * herdr's sizing rule: one foreground window decides pane sizes - the one you last typed in,
+ * clicked, resized or attached. Other windows showing the same pane draw it at that size.
+ * Before 0.5.79 every attached window resized the panes it showed to its own slot, in turn:
+ * with two windows of different sizes on one pane, the agent redrew for one size and then the
+ * other, and its output landed under its own prompt.
+ */
+let foreground = null;
+function promote(c) {
+  if (!c?.binary || foreground === c) return false;
+  foreground = c;
+  if (c.cols && c.rows) size = { cols: c.cols, rows: c.rows };
+  return true;
+}
 
 // ---------- split layouts ----------
 // One tree per space (see layout.mjs). No tree, or a single leaf = the
@@ -310,7 +324,12 @@ function nudgeImportedPanes() {
 }
 function fitPanes() {
   const want = new Map();
-  for (const c of clients) if (c.binary) for (const r of viewOf(c).rects) if (!want.has(r.id)) want.set(r.id, { cols: Math.max(2, r.w), rows: Math.max(2, r.h) });
+  // The foreground window first (herdr): its slot sizes are the panes' sizes. Other windows add
+  // only panes the foreground one does not show.
+  if (foreground && (!clients.has(foreground) || !foreground.binary)) foreground = null;
+  if (!foreground) foreground = [...clients].reverse().find((x) => x.binary) || null;
+  const order = foreground ? [foreground, ...[...clients].filter((x) => x !== foreground)] : [...clients];
+  for (const c of order) if (c.binary) for (const r of viewOf(c).rects) if (!want.has(r.id)) want.set(r.id, { cols: Math.max(2, r.w), rows: Math.max(2, r.h) });
   // Only panes on someone's screen are resized; the rest keep their size
   // until shown (no resize churn for agents nobody is looking at).
   for (const [id, s] of want) {
@@ -2313,6 +2332,7 @@ function broadcast() {
 
 function onClientFrame(c, type, body) {
   if (type === FRAME.I) {
+    if (promote(c)) { fitPanes(); for (const o of clients) if (o.binary && o !== c && o.focus) sendSnapshot(o); }
     const p = c.focus && panes.get(c.focus);
     if (p?.pty) { p.pty.write(body.toString("utf8")); p.term.scrollBottom(); }
     return;
@@ -2330,7 +2350,8 @@ function onClientFrame(c, type, body) {
   if (m.method === "resize") {
     const cols = Math.max(20, m.cols | 0), rows = Math.max(5, m.rows | 0);
     if (cols === c.cols && rows === c.rows && cols === size.cols && rows === size.rows) return;
-    c.cols = cols; c.rows = rows; size = { cols, rows };
+    c.cols = cols; c.rows = rows;
+    promote(c); size = { cols, rows }; // resizing a window makes it the foreground one
     // Re-send every visible screen at its new size (the reflowed text lives here).
     // No focus yet (during attach): just size; focus() sends the snapshot.
     if (c.binary && c.focus) { c.shown = new Set(); sendSnapshot(c); } else fitPanes();
@@ -2404,6 +2425,7 @@ function handle(sock) {
     if (c.observe && c.input && m.type === "input") { const p = panes.get(c.observe); try { p?.pty?.write(String(m.data ?? "")); } catch { } return; }
     if (m.method === "tsm.attach") {
       c.binary = true; clients.add(c);
+      foreground = c; // the window just attached is where you are (herdr: attach promotes)
       c.remote = !!m.params?.remote; // attached through tsm --machine (SSH)
       // One client per terminal: a client attaching on the same tty as an
       // older one (a leftover from before a reattach, a second `tsm` typed in
@@ -2454,7 +2476,7 @@ function handle(sock) {
     reader(s);
   });
   sock.on("error", () => { });
-  sock.on("close", () => { clients.delete(c); subscribers.delete(c); if (c.observe) observers.get(c.observe)?.delete(c); });
+  sock.on("close", () => { clients.delete(c); subscribers.delete(c); if (c.observe) observers.get(c.observe)?.delete(c); if (foreground === c) { foreground = null; if (c.binary) fitPanes(); } });
 }
 
 // ---------- persistence ----------
