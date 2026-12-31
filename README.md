@@ -217,7 +217,8 @@ What the phone can do (each request is `{id, method, params}` in a sealed box; a
 
 | method | params | does |
 |---|---|---|
-| `hello` | | host, tsm version, platform, `profiles` the phone may start, `defaultProfile` |
+| `hello` | | host, tsm version, platform, `profiles` the phone may start, `defaultProfile`, `methods` (what this tsm answers) and `commands` (what it passes to ta): show an option only when it is listed |
+| `profiles` | | `profiles`, `defaultProfile` (as in hello) |
 | `sessions` / `spaces` / `folders` | `folders`: `limit?` | agent panes; spaces; folders for a new session (open spaces, then recent sessions' folders) |
 | `stream` / `unstream` / `history` | `pane`, `since?` / `limit?` | live events of a session; its older transcript |
 | `command` | `pane`, `command: {type, …}` | to ta: `prompt`/`steer`/`follow_up` (`message`), `abort`, `get_state`, `set_model` (`model`), `set_thinking` (`level`), `compact` (`instructions?`), `new_session`, `set_name` (`name`); the reply has ta's `result` when it sends one |

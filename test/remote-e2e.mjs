@@ -2,7 +2,7 @@
 // RELAY=http://127.0.0.1:8787 (wrangler dev in ../ta-relay). Skipped without a relay or tim-agent.
 import { createServer } from "node:http";
 import net from "node:net";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync, statSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync, statSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -85,6 +85,9 @@ try {
   check("phone connects; host online", r.hostOnline === true);
   const hello = await ph.req("hello");
   check("hello answered through the relay", hello.host === "test-host" && !!hello.version, JSON.stringify(hello));
+  check("hello lists methods and ta commands", ["rename", "close", "folders", "profiles", "new", "command"].every((x) => hello.methods?.includes(x)) && ["get_state", "set_model", "compact", "set_name"].every((x) => hello.commands?.includes(x)), JSON.stringify(hello.methods));
+  const pf = await ph.req("profiles");
+  check("profiles: the allow-list and the default", JSON.stringify(pf) === '{"profiles":["phone","shellish"],"defaultProfile":"phone"}', JSON.stringify(pf));
   check("hello: platform and the phone's profiles (defined ones only)", hello.platform === process.platform && JSON.stringify(hello.profiles) === '["phone","shellish"]' && hello.defaultProfile === "phone", JSON.stringify(hello));
   const ses = await ph.req("sessions");
   const mine = ses.sessions.find((s) => s.pane === pane);
@@ -122,7 +125,7 @@ try {
   for (let i = 0; i < 40 && !shOk; i++) { await sleep(150); shOk = /SHELLISH-READY/.test(t("capture", sh.pane).stdout); }
   check("new with profile runs that profile, returns the space", shOk && /^w/.test(sh.space || ""), JSON.stringify(sh));
   const fo = await ph.req("folders");
-  check("folders: open spaces' folders, existing ones", fo.folders.some((f) => f.path === T && f.from === "space") && fo.folders.every((f) => existsSync(f.path)), JSON.stringify(fo.folders.slice(0, 3)));
+  check("folders: open spaces' folders, existing ones", fo.folders.some((f) => realpathSync(f.path) === realpathSync(T) && f.from === "space") && fo.folders.every((f) => existsSync(f.path)), JSON.stringify(fo.folders.slice(0, 3)));
   const rn = await ph.req("rename", { pane: sh.pane, name: "renamed from phone" });
   const wsl = JSON.parse(t("ws", "ls", "--json").stdout || "{}");
   const wsArr = wsl.workspaces || wsl;
@@ -168,6 +171,19 @@ try {
   const bad2 = await ph.req("command", { pane: fake, command: { type: "rm_rf" } }).then(() => "ok", (e) => String(e.message || e));
   check("ta's error and an unknown command come back as errors", /no model nope/.test(bad1) && /unknown command rm_rf/.test(bad2), `${bad1} | ${bad2}`);
   fs_.destroy();
+
+  // 3d. The real ta in the test pane (0.9.31+ answers these; older ta: unknown command).
+  const real = await ph.req("command", { pane, command: { type: "get_state" } }).catch((e) => ({ error: String(e.message || e) }));
+  if (real.error && /unknown command/.test(real.error)) console.log("SKIP real ta commands: this ta predates them");
+  else {
+    check("real ta: get_state returns its state", real.ok && real.result && typeof real.result === "object", JSON.stringify(real).slice(0, 200));
+    const lv = (real.result.thinkingLevels || real.result.levels || []).find((x) => x !== real.result.thinking) || "off";
+    const th = await ph.req("command", { pane, command: { type: "set_thinking", level: lv } }).catch((e) => ({ error: String(e.message || e) }));
+    const nm = await ph.req("command", { pane, command: { type: "set_name", name: "named from phone" } }).catch((e) => ({ error: String(e.message || e) }));
+    check("real ta: set_thinking and set_name answer with the new state", th.ok && nm.ok && nm.result?.sessionName === "named from phone", JSON.stringify({ th, nm }).slice(0, 300));
+    const badM = await ph.req("command", { pane, command: { type: "set_model", model: "no-such-model" } }).then(() => "ok", (e) => String(e.message || e));
+    check("real ta: an unknown model is an error", /unknown model/.test(badM), badM);
+  }
 
   // 4. The relay cannot read anything: what crosses it is ciphertext.
   check("boxes are opaque (no plaintext in a box)", !Buffer.from(seal(ph.key, { secret: "391-plain" }), "base64url").toString("latin1").includes("391-plain"));

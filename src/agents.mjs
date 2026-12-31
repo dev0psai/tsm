@@ -25,6 +25,8 @@ const COMMANDS = {
   prompt: ["message"], steer: ["message"], follow_up: ["message"], abort: [],
   get_state: [], set_model: ["model"], set_thinking: ["level"], compact: ["instructions"], new_session: [], set_name: ["name"],
 };
+/** Command types ta takes on its channel (the phone's hello.commands). */
+export const AGENT_COMMANDS = Object.keys(COMMANDS);
 
 export function makeAgents({ log, findPane, panes }) {
   /** pane id -> { sock, hello, ring:[{seq,event}], seq, runStart, readers:Set, waiting:Map } */

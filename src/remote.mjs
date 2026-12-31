@@ -9,7 +9,9 @@
 // Inside a box (JSON):
 //   phone -> host  {id, method, params}        method: hello | sessions | stream | unstream |
 //                                              command | history | new | spaces | seen | answer |
-//                                              rename | close | folders (0.5.84)
+//                                              rename | close | folders (0.5.84) | profiles (0.5.85)
+//   hello's `methods` lists what this tsm answers and `commands` what it passes to ta:
+//   the phone shows an option only when it is listed.
 //   host -> phone  {id, result} | {id, error} | {push:"event", pane, seq, event}
 //                  {push:"backlog", pane, events} | {push:"state", ...} | {push:"sessions", list}
 //
@@ -74,6 +76,11 @@ function defaultHostName(config) {
   return os.hostname().replace(/\.local$/, "");
 }
 
+/** Methods a phone may call (hello.methods), and the commands passed to ta (hello.commands). */
+export const METHODS = ["hello", "sessions", "spaces", "folders", "profiles", "stream", "unstream", "history", "command", "new", "rename", "close", "seen", "answer"];
+export { AGENT_COMMANDS } from "./agents.mjs";
+import { AGENT_COMMANDS } from "./agents.mjs";
+
 export function makeRemote({ log, sock, dir, config: config0, getConfig, version, hostName: hostName0 }) {
   // The live config (getConfig): a relay set after the server started (tsm.config.set, an edited
   // config.json + tsm reload) is used without a restart. Before, the object from startup was kept,
@@ -131,7 +138,8 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
       switch (m.method) {
         case "hello":
           // profiles: the agents the phone may start (config phoneProfiles), for its "new" dialog.
-          return reply({ host: hostNameOf(), version, platform: process.platform, arch: process.arch, profiles: phoneProfiles(), defaultProfile: phoneDefault() });
+          return reply({ host: hostNameOf(), version, platform: process.platform, arch: process.arch, profiles: phoneProfiles(), defaultProfile: phoneDefault(), methods: METHODS, commands: AGENT_COMMANDS });
+        case "profiles": return reply({ profiles: phoneProfiles(), defaultProfile: phoneDefault() });
         case "sessions": {
           // Every pane with an agent: name, space, state, session; live channel or not.
           const [ls, ag] = await Promise.all([call("tsm.list"), call("tsm.agent.list")]);
