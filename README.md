@@ -349,7 +349,7 @@ When an agent finishes, or needs your approval, in a pane you are not looking at
 - A "finished" card stays 6 s and a "needs you" card 15 s. At most 3 show at once.
 - While Ghostty is in the background, cards stay until you come back, and their time starts then. You see what happened while you were away.
 - `notification.show` and `tsm notify` show a card too, alongside the desktop notification.
-- `"toasts": false` turns cards off; `"toasts": {"max": 5}` shows more at once.
+- `"toasts": false` turns cards off; `"toasts": {"max": 5}` shows more at once. The agent's name (ta, claude, …) is left off the card; `"toasts": {"agent": true}` (or settings → *agent name on cards*) adds it.
 
 ## Go to anything: `C-\\ g`
 Type a few letters to jump to any open space, tab or pane, like herdr's `prefix+g`.

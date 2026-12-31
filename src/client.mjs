@@ -1949,7 +1949,8 @@ export async function attach(opts = {}) {
       const W = wss.find((w) => w.id === p.ws);
       const who = paneLabelFor(p, next);
       addToast({ pane: p.id, kind: p.state, title: p.state === "blocked" ? `◆ ${who} needs you` : `✓ ${who} finished`,
-        body: p.state === "blocked" ? (p.msg || "approval or a question") : [W?.name !== who ? W?.name : "", p.agent === "tim-agent" ? "ta" : p.agent].filter(Boolean).join(" · ") });
+        // The agent's name (ta, claude, …) only with toasts.agent on (default off: one agent, no news).
+        body: p.state === "blocked" ? (p.msg || "approval or a question") : [W?.name !== who ? W?.name : "", toastCfg().agent ? (p.agent === "tim-agent" ? "ta" : p.agent) : ""].filter(Boolean).join(" · ") });
     }
     for (const t of toasts) if (t.pane && !next.some((p) => p.id === t.pane)) dropToast(t.pane);
   }
@@ -2386,6 +2387,7 @@ export async function attach(opts = {}) {
     const notifyOn = !!config.notify;
     const items = [
       { label: `cards when an agent finishes: ${on(toastsOn)}`, hint: "toggle", run: () => set("toasts", toastsOn ? false : null, `cards ${on(!toastsOn)}`) },
+      { label: `agent name on cards (ta, claude…): ${on(!!config.toasts?.agent)}`, hint: "toggle", run: () => set("toasts.agent", config.toasts?.agent ? null : true, `agent name on cards ${on(!config.toasts?.agent)}`) },
       { label: `desktop notifications: ${on(notifyOn)}`, hint: "toggle", run: () => set("notify", notifyOn ? null : { done: true, blocked: true }, `desktop notifications ${on(!notifyOn)}`) },
       { label: "sounds…", run: () => { lastClick = at; soundMenu(); } },
       { label: `git in the sidebar: ${on(config.git !== false)}`, hint: "toggle", run: () => set("git", config.git === false ? null : false, `git ${on(config.git === false)}`) },

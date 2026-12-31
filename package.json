@@ -1,6 +1,6 @@
 {
   "name": "tsm",
-  "version": "0.5.81",
+  "version": "0.5.82",
   "description": "Session manager for tim-agent / pi: persistent agent panes, live status, session search",
   "license": "MIT",
   "homepage": "https://github.com/dev0psai/tsm",

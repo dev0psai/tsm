@@ -2125,6 +2125,26 @@ if (process.argv[2] === "second") {
   tsm("kill", a); tsm("kill", b);
 });
 
+test("finished card: no agent name by default; toasts.agent adds it", () => {
+  for (const [cfg, want] of [[{}, false], [{ toasts: { agent: true } }, true]]) {
+    const T = mkdtempSync(join(tmpdir(), "tsm-card-"));
+    const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "config.json"), TSM_PANE: "" };
+    writeFileSync(join(T, "config.json"), JSON.stringify({ autoStart: false, git: false, ...cfg }));
+    const t = (...a) => spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 });
+    const w1 = t("ws", "new", "front", "--no-pane", "-C", T).stdout.trim(), w2 = t("ws", "new", "backroom", "--no-pane", "-C", T).stdout.trim();
+    const seen = t("new", "-w", w1, "-d", "-n", "front", "--", "sleep", "300").stdout.trim();
+    const bg = t("new", "-w", w2, "-d", "-n", "bgjob", "--", "sleep", "300").stdout.trim();
+    const sock = join(T, "s.sock");
+    const report = (state) => `${JSON.stringify(process.execPath)} -e 'const s=require("net").createConnection(${JSON.stringify(sock)});s.on("connect",()=>{s.write(JSON.stringify({id:1,method:"pane.report_agent",params:{pane_id:${JSON.stringify(bg)},agent:"ta",state:${JSON.stringify(state)}}})+"\\n");setTimeout(()=>process.exit(0),200)})'`;
+    const steps = [{ sleep: 1200 }, { run: report("working"), sleep: 300 }, { run: report("idle"), sleep: 1600, show: "card" }];
+    const out = spawnSync(process.execPath, [join(root, "test/drive.mjs"), "a", seen], { env: { ...e, STEPS: JSON.stringify(steps), COLS: "140", ROWS: "30" }, encoding: "utf8", timeout: 40000 }).stdout;
+    const card = out.split("---- card")[1] || "";
+    assert.match(card, /bgjob finished/, "the card is shown:\n" + card.slice(0, 1500));
+    assert.equal(/backroom · ta\b/.test(card), want, (want ? "agent name on the card" : "no agent name") + ":\n" + card.slice(0, 1500));
+    t("stop"); rmSync(T, { recursive: true, force: true });
+  }
+});
+
 test("tsm.seen: a finished turn seen elsewhere (the phone opened its chat) turns done -> idle; no-op otherwise", async () => {
   const a = tsm("new", "-d", "-n", "seen-a", "--", "sleep", "120").stdout.trim();
   await rpc("pane.report_agent", { pane_id: a, agent: "fake", state: "working" });

@@ -24,7 +24,7 @@ const SUB = {
   sidebar: { width: "number", position: "string", agents: "string", git: "boolean", sort: "string" },
   sound: { enabled: "boolean", done: "string", request: "string", volume: "number", agents: "object", focused: "boolean" },
   notify: { done: "boolean", blocked: "boolean" },
-  toasts: { max: "number" },
+  toasts: { max: "number", agent: "boolean" },
   hooks: { blocked: "string", done: "string", exit: "string", exited: "string", working: "string", idle: "string" },
 };
 const ACTIONS = new Set([
