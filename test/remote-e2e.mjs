@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { seal, open } from "../src/remote.mjs";
+import { seal, open, isTempDir } from "../src/remote.mjs";
 
 const RELAY = process.env.RELAY || "http://127.0.0.1:8787";
 const TA = process.env.TSM_TEST_TA || join(process.env.HOME, "tim-agent/dist/cli.js");
@@ -125,7 +125,8 @@ try {
   for (let i = 0; i < 40 && !shOk; i++) { await sleep(150); shOk = /SHELLISH-READY/.test(t("capture", sh.pane).stdout); }
   check("new with profile runs that profile, returns the space", shOk && /^w/.test(sh.space || ""), JSON.stringify(sh));
   const fo = await ph.req("folders");
-  check("folders: open spaces' folders, existing ones", fo.folders.some((f) => realpathSync(f.path) === realpathSync(T) && f.from === "space") && fo.folders.every((f) => existsSync(f.path)), JSON.stringify(fo.folders.slice(0, 3)));
+  // The test's space is in a temp folder: left out, like every temp folder; real ones are kept.
+  check("folders: existing folders, no temp folders (this test's own space is one)", !fo.folders.some((f) => realpathSync(f.path) === realpathSync(T)) && fo.folders.every((f) => existsSync(f.path) && !isTempDir(f.path)), JSON.stringify(fo.folders.slice(0, 3)));
   const rn = await ph.req("rename", { pane: sh.pane, name: "renamed from phone" });
   const wsl = JSON.parse(t("ws", "ls", "--json").stdout || "{}");
   const wsArr = wsl.workspaces || wsl;

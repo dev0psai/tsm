@@ -2050,6 +2050,17 @@ test("phone relay end to end: pair, sealed requests, stream, history, new sessio
   assert.equal(r.status, 0, r.stdout.slice(-3000) + r.stderr.slice(-1000));
   assert.match(r.stdout, /ALL PASS/);
 });
+test("phone folders skip temp folders (macOS /var/folders, /tmp, Windows %TEMP%), keep real ones", async () => {
+  const { isTempDir } = await import(join(root, "src/remote.mjs"));
+  const { tmpdir: td } = await import("node:os");
+  for (const d of ["/tmp", "/tmp/x", "/private/tmp/ta-herdr", "/var/folders/ng/z2/T/tsm-x", "/private/var/folders/ng/T", join(td(), "a")]) assert.equal(isTempDir(d), true, d);
+  for (const d of ["/Users/me/git/tsm", "/Users/me/tmpstuff", "/tmpfoo", "/home/me", "/"]) assert.equal(isTempDir(d), false, d);
+  const win = { TEMP: "C:\\Users\\u\\AppData\\Local\\Temp" }, wtmp = win.TEMP;
+  assert.equal(isTempDir("C:\\Users\\u\\AppData\\Local\\Temp\\tsm-x", win, wtmp), true);
+  assert.equal(isTempDir("c:\\users\\u\\appdata\\local\\temp", win, wtmp), true, "case-insensitive");
+  assert.equal(isTempDir("C:\\Users\\u\\git\\proj", win, wtmp), false);
+});
+
 test("remote boxes: seal/open round trip, tamper and wrong key rejected", async () => {
   const { seal, open } = await import(join(root, "src/remote.mjs"));
   const { randomBytes } = await import("node:crypto");

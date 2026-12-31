@@ -76,6 +76,19 @@ function defaultHostName(config) {
   return os.hostname().replace(/\.local$/, "");
 }
 
+/**
+ * A temporary folder (and anything under it): os.tmpdir(), /tmp, /private/tmp, /var/folders,
+ * /private/var/folders, %TEMP% / %TMP%. "folders" skips them: test runs and scratch shells
+ * filled the phone's list with them and pushed real projects out of the limit.
+ */
+export function isTempDir(dir, env = process.env, tmp = os.tmpdir()) {
+  const norm = (x) => String(x).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const d = norm(dir);
+  const roots = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders", tmp, env.TEMP, env.TMP, env.TMPDIR]
+    .filter(Boolean).map(norm).filter((r) => r && r !== "/" && !/^[a-z]:$/.test(r));
+  return roots.some((r) => d === r || d.startsWith(r + "/"));
+}
+
 /** Methods a phone may call (hello.methods), and the commands passed to ta (hello.commands). */
 export const METHODS = ["hello", "sessions", "spaces", "folders", "profiles", "stream", "unstream", "history", "command", "new", "rename", "close", "seen", "answer"];
 export { AGENT_COMMANDS } from "./agents.mjs";
@@ -220,9 +233,11 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   }
   async function folders(limit) {
     const { existsSync: ex } = await import("node:fs");
-    const [ls, ss] = await Promise.all([call("tsm.list"), call("tsm.sessions", { limit: 400 }).catch(() => ({ sessions: [] }))]);
+    // Every session (the index is cached; ~60 ms for 1,400): the newest 400 were nearly all test
+    // runs in temp folders on a dev machine, which left 6 real folders.
+    const [ls, ss] = await Promise.all([call("tsm.list"), call("tsm.sessions", { limit: 1e6 }).catch(() => ({ sessions: [] }))]);
     const out = [], seen = new Set();
-    const add = (dir, from, at) => { if (!dir || seen.has(dir) || !ex(dir)) return; seen.add(dir); out.push({ path: dir, from, at: at || null }); };
+    const add = (dir, from, at) => { if (!dir || dir === "/" || /^[A-Za-z]:\\?$/.test(dir) || seen.has(dir) || isTempDir(dir) || !ex(dir)) return; seen.add(dir); out.push({ path: dir, from, at: at || null }); };
     for (const w of ls.workspaces || []) add(w.cwd, "space", null);
     for (const e of [...(ss.sessions || [])].sort((a, b) => (b.mtime || 0) - (a.mtime || 0))) add(e.cwd, "session", e.mtime ? Math.round(e.mtime) : null);
     const home = os.homedir();
