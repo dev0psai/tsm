@@ -10,6 +10,7 @@
 // Status also comes from OSC 7501 (program status) and resume argv from
 // OSC 7577 (MAC-checked with a per-pane token) parsed off the pane output.
 import net from "node:net";
+import { hostname as osHostname } from "node:os";
 import { existsSync, unlinkSync, readFileSync, writeFileSync, renameSync, appendFileSync, realpathSync, readdirSync as require_readdir, mkdirSync, statSync, openSync, readSync, closeSync, copyFileSync } from "node:fs";
 import { AdoptedPty } from "./adopted.mjs";
 import { randomBytes, createHash } from "node:crypto";
@@ -1989,8 +1990,15 @@ async function api(method, a = {}, client) {
         try { await agents.command({ pane: p.id, command: { type: busy ? "follow_up" : "prompt", message: body } }); }
         catch { writeInput(p, body, true); }
       } else writeInput(p, body, a.enter !== false);
-      const name = paneInfo(p).name || p.id;
-      for (const c of clients) if (c.binary) c.json({ type: "toast", title: `✉ ${name} ← ${from}`, body: text.length > 140 ? text.slice(0, 137) + "…" : text, kind: "info", pane: p.id });
+      // The alert says who asks whom by space name: "✉ tsm-mobile → tsm" (sender → receiver), the
+      // machine only when the sender is on another one. Before 0.5.90 it read "✉ p12 ← <machine>
+      // p249 (tsm)": pane ids on one side, a machine on the other, nothing to recognise.
+      const to = workspaces.get(p.ws)?.name || paneInfo(p).name || p.id;
+      const here = config.hostName || osHostname().replace(/\.local$/, "").split(".")[0];
+      const fromWho = a.fromSpace || a.fromPane
+        ? `${a.fromHost && a.fromHost !== here ? a.fromHost + " " : ""}${a.fromSpace || a.fromPane}`
+        : (a.fromHost || from); // old senders (before 0.5.90) only send the label
+      for (const c of clients) if (c.binary) c.json({ type: "toast", title: `✉ ${fromWho} → ${to}`, body: text.length > 140 ? text.slice(0, 137) + "…" : text, kind: "info", pane: p.id });
       if (a.sound !== false) playSound("request", p);
       emit("pane.message", { pane_id: p.id, workspace_id: p.ws, from, text }, p);
       return { ok: true, pane: p.id, delivered: p.state === "working" ? "queued after the current turn" : "sent" };

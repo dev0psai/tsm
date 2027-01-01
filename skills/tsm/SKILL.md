@@ -2,7 +2,7 @@
 name: tsm
 description: "Control tsm, the terminal session manager running this agent: list spaces and panes, start another agent next to you, send it a prompt, wait for it, read its screen. Use when the user asks to start, check on, or coordinate other agents or terminals in tsm (or herdr, which tsm replaces)."
 ---
-<!-- TSM_INTEGRATION_VERSION=3 -->
+<!-- TSM_INTEGRATION_VERSION=4 -->
 
 # tsm
 
@@ -91,8 +91,9 @@ tsm msg win-pc:p16 - < notes.md                     # long text from stdin
 tsm inbox                                         # messages this pane received
 ```
 
-The receiver sees `[message from <machine> <pane> (<space>)] …`, the user gets a
-toast in the tsm window that opens that pane, and an agent busy with a turn gets
+The receiver sees `[message from <machine> <space> (<pane>)] …` (reply to the pane id in
+the brackets), the user gets a toast in the tsm window, "✉ <sender space> → <receiver space>",
+that opens that pane, and an agent busy with a turn gets
 it right after the turn instead of being interrupted. `tsm send` is only for
 typing into a pane (commands, prompts you write as if you were the user).
 

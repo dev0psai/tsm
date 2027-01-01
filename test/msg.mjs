@@ -33,8 +33,11 @@ function watchToasts() {
 }
 let win;
 try {
-  const rx = t(["new", "-d", "-n", "receiver", "-C", T, "--", process.execPath, join(T, "rx.mjs")]).stdout.trim();
-  const tx = t(["new", "-d", "-n", "sender", "-C", T, "--", "sleep", "300"]).stdout.trim();
+  // Each in its own named space: the alert must say who asks whom by space name.
+  const wRx = t(["ws", "new", "mobile app", "--no-pane", "-C", T]).stdout.trim();
+  const wTx = t(["ws", "new", "server work", "--no-pane", "-C", T]).stdout.trim();
+  const rx = t(["new", "-w", wRx, "-d", "-n", "receiver", "-C", T, "--", process.execPath, join(T, "rx.mjs")]).stdout.trim();
+  const tx = t(["new", "-w", wTx, "-d", "-n", "sender", "-C", T, "--", "sleep", "300"]).stdout.trim();
   await sleep(800);
   win = watchToasts();
   await sleep(500);
@@ -44,10 +47,23 @@ try {
   check("says where it went", /→ p\d+: sent/.test(r.stdout), r.stdout);
   await sleep(700);
   const text = existsSync(got) ? readFileSync(got, "utf8") : "";
-  check("typed into the target, labelled with machine and sending pane", text.includes(`[message from testhost ${tx}`) && text.includes("pictures on the other machine look fine"), JSON.stringify(text));
+  check("typed into the target, labelled with machine, sending space and pane", text.includes(`[message from testhost server work (${tx})]`) && text.includes("pictures on the other machine look fine"), JSON.stringify(text));
   const inbox = JSON.parse(t(["inbox", rx, "--json"]).stdout || "[]");
-  check("kept in the target's inbox", inbox.length === 1 && inbox[0].from.startsWith(`testhost ${tx}`) && inbox[0].text === "pictures on the other machine look fine", JSON.stringify(inbox));
-  check("windows get a toast that opens the pane", toasts.some((x) => x.title.includes("←") && x.title.includes("testhost") && x.pane === rx), JSON.stringify(toasts));
+  check("kept in the target's inbox", inbox.length === 1 && inbox[0].from === `testhost server work (${tx})` && inbox[0].text === "pictures on the other machine look fine", JSON.stringify(inbox));
+  // Same machine: space names only, sender → receiver; no pane ids, no machine name.
+  check("the alert says who asks whom by space name: ✉ server work → mobile app", toasts.some((x) => x.title === "✉ server work → mobile app" && x.pane === rx), JSON.stringify(toasts));
+  // From another machine (as `tsm msg machine:pane` sends it): the machine goes first.
+  const sock = net.createConnection(env.TSM_SOCKET);
+  await new Promise((r) => sock.on("connect", r));
+  sock.write(JSON.stringify({ id: 9, method: "tsm.msg", params: { pane: rx, text: "from far away", from: "otherbox build (p7)", fromHost: "otherbox", fromPane: "p7", fromSpace: "build", sound: false } }) + "\n");
+  await sleep(700); sock.destroy();
+  check("from another machine: ✉ otherbox build → mobile app", toasts.some((x) => x.title === "✉ otherbox build → mobile app"), JSON.stringify(toasts.map((x) => x.title)));
+  // An older sender (only the label, no parts): the alert still names the receiver's space.
+  const s3 = net.createConnection(env.TSM_SOCKET);
+  await new Promise((r) => s3.on("connect", r));
+  s3.write(JSON.stringify({ id: 10, method: "tsm.msg", params: { pane: rx, text: "old client", from: "oldbox p3 (x)", sound: false } }) + "\n");
+  await sleep(700); s3.destroy();
+  check("older sender: its label → receiver space", toasts.some((x) => x.title === "✉ oldbox p3 (x) → mobile app"), JSON.stringify(toasts.map((x) => x.title)));
   // From stdin, and from outside tsm (no pane: just the machine name).
   const s2 = spawnSync(process.execPath, [tsm, "msg", rx], { env, input: "multi\nline note\n", encoding: "utf8", timeout: 30000 });
   check("text from stdin", s2.status === 0, s2.stderr);

@@ -332,7 +332,8 @@ tsm msg win-pc:poe2 "…"                    # a space by name: its agent pane (
 tsm msg laptop:p12 - < report.md     # text from stdin
 tsm inbox [p12 | win-pc:p16]               # what a pane received (default: this pane)
 ```
-- The receiver gets `[message from <machine> <pane> (<space>)] <text>`, so it's clear who it came from. The sender is filled in automatically.
+- The receiver gets `[message from <machine> <space> (<pane>)] <text>`, so it's clear who it came from (the pane id is there to reply to). The sender is filled in automatically.
+- The alert in the tsm window says who asks whom by space name: `✉ <sender space> → <receiver space>`, with the sender's machine first when it is another one.
 - Every tsm window shows a toast (✉ receiver ← sender); clicking it opens that pane.
 - An agent in the middle of a turn gets the message after the turn (queued), never mid-answer.
 - Each pane keeps its last 50 messages (`tsm inbox`), also across a live restart. Event `pane.message` for `tsm events`.

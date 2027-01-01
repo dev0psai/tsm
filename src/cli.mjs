@@ -721,7 +721,8 @@ async function main() {
     }
     case "msg": case "message": {
       // tsm msg <pane|machine:pane> <text…>   (text from stdin when "-" or none given)
-      // The receiver sees "[message from <machine> <pane> (<name>)] text", a toast, and it
+      // The receiver sees "[message from <machine> <space> (<pane>)] text", a toast
+      // ("✉ <sender space> → <receiver space>"), and it
       // is kept in the pane's inbox (tsm inbox <pane>). An agent busy with a turn gets it
       // after the turn (queued), so a running answer is never cut off.
       const [target, ...words] = o._;
@@ -733,14 +734,18 @@ async function main() {
       const { hostname } = await import("node:os");
       const { loadConfig } = await import("./common.mjs");
       const host = loadConfig().hostName || hostname().replace(/\.local$/, "").split(".")[0];
-      let from = host;
+      let from = host, fromPane = null, fromSpace = null;
       if (process.env.TSM_PANE && !remoteName()) {
-        try { const g = await call("tsm.list", {}, 3000); const me = g.panes.find((x) => x.id === process.env.TSM_PANE); const w = g.workspaces.find((x) => x.id === me?.ws); from += ` ${process.env.TSM_PANE}${w?.name ? ` (${w.name})` : ""}`; } catch { from += ` ${process.env.TSM_PANE}`; }
+        fromPane = process.env.TSM_PANE;
+        try { const g = await call("tsm.list", {}, 3000); const me = g.panes.find((x) => x.id === fromPane); fromSpace = g.workspaces.find((x) => x.id === me?.ws)?.name || null; } catch { }
+        // The label the receiver's agent reads: "<machine> <space> (<pane>)"; space names are what
+        // people use, the pane id stays for replies (tsm msg <pane>).
+        from += fromSpace ? ` ${fromSpace} (${fromPane})` : ` ${fromPane}`;
       }
       // machine:pane -> that machine's tsm over SSH (saved machines, else an ssh host).
       const m = /^([^:\\/]+):(.+)$/.exec(target);
       if (m && !/^[A-Za-z]$/.test(m[1])) process.env.TSM_REMOTE = m[1];
-      const r = await call("tsm.msg", { pane: m ? m[2] : target, text, from, sound: !o["no-sound"] }, 60000);
+      const r = await call("tsm.msg", { pane: m ? m[2] : target, text, from, fromHost: host, fromPane, fromSpace, sound: !o["no-sound"] }, 60000);
       console.log(`→ ${m ? m[1] + ":" : ""}${r.pane}: ${r.delivered}`);
       return;
     }
