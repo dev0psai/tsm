@@ -23,7 +23,7 @@ import { makeRemote } from "./remote.mjs";
 import * as UPDATE from "./update.mjs";
 import * as PLAT from "./platform.mjs";
 import { History, attachHistory } from "./history.mjs";
-import { loadEngine, createVT, engineName } from "./vt.mjs";
+import { loadEngine, createVT, engineName, engineStatus } from "./vt.mjs";
 import { SOCK, DIR as TSM_DIR, STATE_FILE, LOG_FILE, HOME, CONFIG_FILE, loadConfig, lineReader, keyBytes, logTo } from "./common.mjs";
 import * as index from "./index.mjs";
 import * as L from "./layout.mjs";
@@ -1618,7 +1618,7 @@ async function api(method, a = {}, client) {
       const m = process.memoryUsage();
       if (a.gc && typeof globalThis.gc === "function") globalThis.gc(); // TSM_NODE_FLAGS=--expose-gc: measure what is kept, not garbage
       const m2 = a.gc ? process.memoryUsage() : m;
-      const r = { pid: process.pid, panes: panes.size, mem: { rss: m2.rss, heapUsed: m2.heapUsed, external: m2.external, arrayBuffers: m2.arrayBuffers }, session: macSession() };
+      const r = { pid: process.pid, panes: panes.size, mem: { rss: m2.rss, heapUsed: m2.heapUsed, external: m2.external, arrayBuffers: m2.arrayBuffers }, session: macSession(), engine: engineStatus() };
       // a.detail: what each pane holds (live terminal rows, compact history, images), for memory work.
       if (a.detail) r.detail = [...panes.values()].map((p) => ({
         id: p.id, state: p.state, cols: p.term?.cols, rows: p.term?.rows, termRows: p.term?.length ?? null,
@@ -2876,7 +2876,9 @@ function shutdown() {
 
 export async function start() {
   // Terminal engine (src/vt.mjs): config.engine or TSM_ENGINE, default xterm.
+  // An add-on engine that is missing or broken falls back to xterm (never blocks the start).
   await loadEngine(process.env.TSM_ENGINE || config.engine || "xterm");
+  { const e = engineStatus(); if (e.error) log(`engine "${e.wanted}" not used: ${e.error}; running on ${e.running}`); }
   // Windows restart: wait for the old server (TSM_WAIT_PID) to let go of the pipe.
   const wait = Number(process.env.TSM_WAIT_PID || 0);
   if (wait) {

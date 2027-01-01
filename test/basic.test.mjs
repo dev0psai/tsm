@@ -10,6 +10,7 @@ import net from "node:net";
 import { join, dirname } from "node:path";
 import { execFileSync, spawnSync, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createHash as createHashT } from "node:crypto";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // Throwaway dirs made by THIS process (mkdtempSync below is wrapped): removed at the end,
@@ -2096,6 +2097,82 @@ test("phone relay end to end: pair, sealed requests, stream, history, new sessio
   assert.equal(r.status, 0, r.stdout.slice(-3000) + r.stderr.slice(-1000));
   assert.match(r.stdout, /ALL PASS/);
 });
+test("add-on terminal engines: loaded from <TSM_DIR>/engines/<name>; missing, broken, wrong API or failing self-test fall back to xterm; a pane runs on the add-on", async () => {
+  const E = mkdtempSync(join(tmpdir(), "tsm-engines-"));
+  const xtermUrl = pathToFileURL(join(root, "src/vt-xterm.mjs")).href;
+  const addon = (name, body, main = "index.mjs") => { mkdirSync(join(E, name), { recursive: true }); writeFileSync(join(E, name, "package.json"), JSON.stringify({ name, main })); writeFileSync(join(E, name, main), body); };
+  // A working add-on: xterm under another name, marking its terminals so the test can tell.
+  addon("fake", `import { createVT as x } from ${JSON.stringify(xtermUrl)}; export const TSM_ENGINE_API = 1; export function createVT(o) { const vt = x(o); vt.engine = "fake"; return vt; }`, "engine.mjs");
+  addon("oldapi", `export const TSM_ENGINE_API = 0; export function createVT() {}`);
+  addon("throws", `throw new Error("native module did not load");`);
+  addon("liar", `export const TSM_ENGINE_API = 1; export function createVT() { return { write() {}, line: () => ({ text: () => "garbage" }), resize() {}, dispose() {}, cols: 1, rows: 1 }; }`);
+  const probe = (name) => spawnSync(process.execPath, ["--input-type=module", "-e", `import { loadEngine, engineStatus, engines, createVT } from ${JSON.stringify(pathToFileURL(join(root, "src/vt.mjs")).href)}; await loadEngine(${JSON.stringify(name)}, { dir: ${JSON.stringify(E)} }); console.log(JSON.stringify({ ...engineStatus(), list: engines({ dir: ${JSON.stringify(E)} }), vt: createVT({ cols: 10, rows: 3 }).engine }));`], { encoding: "utf8" });
+  const j = (name) => { const r = probe(name); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout.trim()); };
+  let r = j("fake");
+  assert.deepEqual([r.running, r.error, r.vt], ["fake", null, "fake"], "the add-on is used");
+  assert.deepEqual(r.list.sort(), ["fake", "liar", "oldapi", "throws", "xterm"]);
+  for (const [name, why] of [["missing", /not installed/], ["oldapi", /engine API 0/], ["throws", /did not load/], ["liar", /self-test/], ["../etc", /bad engine name/]]) {
+    r = j(name);
+    assert.equal(r.running, "xterm", `${name}: falls back to xterm`);
+    assert.match(r.error || "", why, `${name}: ${r.error}`);
+  }
+  // A real server with config engine = the add-on: its panes run on it; doctor shows it.
+  const T = mkdtempSync(join(tmpdir(), "tsm-engine-srv-"));
+  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "c.json"), TSM_ENGINES_DIR: E, TSM_PANE: "" };
+  const t = (...a) => spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 });
+  try {
+    for (const [engine, ok] of [["fake", true], ["throws", false]]) {
+      writeFileSync(join(T, "c.json"), JSON.stringify({ autoStart: false, git: false, engine }));
+      const p = t("new", "-d", "-C", T, "--", "sh", "-c", "echo ENGINE-PANE-OK; sleep 30").stdout.trim();
+      assert.equal(t("wait-output", p, "ENGINE-PANE-OK", "--timeout", "10").status, 0, `${engine}: the pane works`);
+      const doc = t("doctor").stdout;
+      if (ok) assert.match(doc, /✓ engine fake/); else assert.match(doc, /! engine "throws" not used \(native module did not load\); running on xterm/);
+      assert.match(readFileSync(join(T, "server.log"), "utf8"), ok ? /engine fake/ : /engine "throws" not used/);
+      t("stop", "--force");
+    }
+  } finally { t("stop", "--force"); rmSync(T, { recursive: true, force: true }); rmSync(E, { recursive: true, force: true }); }
+});
+
+test("tsm engine install/rm: downloads the add-on for this platform from its release (sha256 checked), unpacks it, the loader uses it; a bad checksum leaves the old one", { skip: process.platform === "win32" && "tar.gz packing in the test" }, async () => {
+  const W = mkdtempSync(join(tmpdir(), "tsm-enginst-"));
+  const { platformTag } = await import(join(root, "src/engines.mjs"));
+  const ver = "0.1.0", file = `tsm-engine-ghostty-${ver}-${platformTag()}.tar.gz`;
+  const src = join(W, "src"); mkdirSync(src);
+  const xtermUrl = pathToFileURL(join(root, "src/vt-xterm.mjs")).href;
+  writeFileSync(join(src, "package.json"), JSON.stringify({ name: "tsm-engine-ghostty", version: ver, main: "index.mjs" }));
+  writeFileSync(join(src, "index.mjs"), `import { createVT as x } from ${JSON.stringify(xtermUrl)}; export const TSM_ENGINE_API = 1; export function createVT(o) { const vt = x(o); vt.engine = "ghostty-stand-in"; return vt; }`);
+  const rel = join(W, "rel"); mkdirSync(rel);
+  execFileSync("tar", ["-czf", join(rel, file), "-C", src, "."]);
+  const sum = () => createHashT("sha256").update(readFileSync(join(rel, file))).digest("hex");
+  writeFileSync(join(rel, file + ".sha256"), `${sum()}  ${file}\n`);
+  const portFile = join(W, "port");
+  const srv = spawn(process.execPath, ["-e", `const h=require("http"),f=require("fs"),p=require("path");const s=h.createServer((q,r)=>{if(q.url.endsWith("/releases/latest")){r.setHeader("content-type","application/json");return r.end(JSON.stringify({tag_name:"v${ver}"}))}const m=/\\/releases\\/download\\/[^/]+\\/([^/?]+)$/.exec(q.url);const fl=m&&p.join(${JSON.stringify(rel)},m[1]);if(!fl||!f.existsSync(fl)){r.statusCode=404;return r.end()}r.end(f.readFileSync(fl))});s.listen(0,"127.0.0.1",()=>f.writeFileSync(${JSON.stringify(portFile)},String(s.address().port)))`], { stdio: "ignore" });
+  srv.unref(); process.once("exit", () => srv.kill());
+  for (let i = 0; i < 50 && !existsSyncFs(portFile); i++) await new Promise((r) => setTimeout(r, 100));
+  const gh = `http://127.0.0.1:${readFileSync(portFile, "utf8")}`;
+  const T = join(W, "tsm"); mkdirSync(T);
+  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "c.json"), TSM_GITHUB_URL: gh, TSM_GITHUB_API: gh, TSM_PANE: "" };
+  writeFileSync(join(T, "c.json"), JSON.stringify({ autoStart: false, git: false }));
+  const t = (...a) => spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), ...a], { env: e, encoding: "utf8", timeout: 30000 });
+  try {
+    const inst = t("engine", "install", "ghostty");
+    assert.equal(inst.status, 0, inst.stderr);
+    assert.match(inst.stdout, new RegExp(`installed ghostty ${ver}`));
+    assert.ok(existsSyncFs(join(T, "engines", "ghostty", "index.mjs")), "unpacked into <TSM_DIR>/engines/ghostty");
+    assert.match(t("engine", "ls").stdout, /  ghostty\n/);
+    const probe = spawnSync(process.execPath, ["--input-type=module", "-e", `import { loadEngine, engineStatus, createVT } from ${JSON.stringify(pathToFileURL(join(root, "src/vt.mjs")).href)}; await loadEngine("ghostty", { dir: ${JSON.stringify(join(T, "engines"))} }); console.log(engineStatus().running, createVT({ cols: 5, rows: 2 }).engine);`], { encoding: "utf8" });
+    assert.equal(probe.stdout.trim(), "ghostty ghostty-stand-in", probe.stderr);
+    // A tampered download is refused and the installed one stays.
+    writeFileSync(join(rel, file + ".sha256"), `${"0".repeat(64)}  ${file}\n`);
+    const bad = t("engine", "install", "ghostty");
+    assert.notEqual(bad.status, 0); assert.match(bad.stderr, /checksum mismatch/);
+    assert.ok(existsSyncFs(join(T, "engines", "ghostty", "index.mjs")), "the old install is kept");
+    assert.match(t("engine", "rm", "ghostty").stdout, /removed/);
+    assert.ok(!existsSyncFs(join(T, "engines", "ghostty")));
+    assert.match(t("engine", "rm", "xterm").stderr, /built in/);
+  } finally { t("stop", "--force"); srv.kill(); rmSync(W, { recursive: true, force: true }); }
+});
+
 test("macOS login session: a server started from ssh (Background) is started through launchd in gui/<uid>; not from Aqua or without a GUI session", async () => {
   const { loginSessionPlan } = await import(join(root, "src/platform.mjs"));
   const base = { uid: 501, node: "/opt/node", flags: ["--max-semi-space-size=1"], server: "/x/src/server.mjs", log: "/h/.tsm/server.log", home: "/h", env: { PATH: "/bin", HOME: "/h", TSM_DIR: "/h/.tsm", SSH_AUTH_SOCK: "/tmp/agent", SSH_CONNECTION: "1 2 3 4", LANG: "en_US.UTF-8" } };

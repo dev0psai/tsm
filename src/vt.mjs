@@ -32,23 +32,83 @@
 //   vt.serialize({ scrollback })   screen (+ n rows of scrollback) as terminal output, colours kept
 //   vt.linkAt(x, y)                OSC 8 URI at a cell of the active buffer, or null
 //
-// Backends: src/vt-xterm.mjs (xterm.js headless; the default).
+// Backends: src/vt-xterm.mjs (xterm.js headless; the default, built in). Others are
+// optional add-ons in <TSM_DIR>/engines/<name>/, picked with config "engine": "<name>".
 
-const BACKENDS = {
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { pathToFileURL } from "node:url";
+
+// Built in: xterm only. Other engines are optional add-ons installed outside tsm, in
+// <TSM_DIR>/engines/<name>/ (a folder with package.json whose "main" module exports
+// TSM_ENGINE_API = 1 and createVT, the contract above). tsm never ships them.
+const BUILTIN = {
   xterm: () => import("./vt-xterm.mjs"),
 };
+export const ENGINE_API = 1;
 
-let impl = null, implName = "";
-/** Load the engine once (async: backends may be native modules). */
-export async function loadEngine(name = process.env.TSM_ENGINE || "xterm") {
-  if (impl && implName === name) return impl;
-  const load = BACKENDS[name];
-  if (!load) throw new Error(`unknown terminal engine "${name}" (have: ${Object.keys(BACKENDS).join(", ")})`);
-  impl = await load(); implName = name;
+let impl = null, implName = "", wanted = "", loadError = null;
+/**
+ * Load the engine once (async: add-ons may be native modules). An add-on that is missing,
+ * has the wrong API version, throws, or fails a quick self-test is not used: tsm runs on
+ * xterm and keeps the reason (engineStatus) for the log and `tsm doctor`. Never throws for
+ * an add-on: a broken engine must not keep the server (and every agent) from starting.
+ */
+export async function loadEngine(name = process.env.TSM_ENGINE || "xterm", { dir = engineDir() } = {}) {
+  name = String(name || "xterm");
+  if (impl && wanted === name) return impl;
+  wanted = name; loadError = null;
+  if (BUILTIN[name]) { impl = await BUILTIN[name](); implName = name; return impl; }
+  try {
+    const mod = await importAddon(name, dir);
+    if (mod.TSM_ENGINE_API !== ENGINE_API) throw new Error(`speaks engine API ${mod.TSM_ENGINE_API ?? "none"}, tsm needs ${ENGINE_API}`);
+    if (typeof mod.createVT !== "function") throw new Error("has no createVT");
+    selfTest(mod);
+    impl = mod; implName = name;
+  } catch (e) {
+    loadError = String(e?.message || e).split("\n")[0];
+    impl = await BUILTIN.xterm(); implName = "xterm";
+  }
   return impl;
 }
+/** Where add-on engines live: TSM_ENGINES_DIR, else <TSM_DIR or ~/.tsm>/engines. */
+export function engineDir(env = process.env) {
+  if (env.TSM_ENGINES_DIR) return env.TSM_ENGINES_DIR;
+  const base = env.TSM_DIR || join(homedir(), ".tsm");
+  return join(base, "engines");
+}
+async function importAddon(name, dir) {
+  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name)) throw new Error(`bad engine name "${name}"`);
+  const root = join(dir, name);
+  if (!existsSync(root)) throw new Error(`not installed (no ${root})`);
+  let main = "index.mjs";
+  try { main = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).main || main; } catch { }
+  const file = join(root, main);
+  if (!existsSync(file)) throw new Error(`${file} is missing`);
+  return await import(pathToFileURL(file).href);
+}
+/** The least an engine must do: write text, read it back, resize, dispose. */
+function selfTest(mod) {
+  const vt = mod.createVT({ cols: 20, rows: 4, scrollback: 10 });
+  try {
+    vt.write("tsm \x1b[1mok\x1b[0m\r\n");
+    const text = vt.line(0)?.text?.();
+    // Engines may parse asynchronously (xterm does); accept either the text now or an empty line.
+    if (text !== undefined && text !== "" && !/^tsm ok/.test(text)) throw new Error(`self-test read back ${JSON.stringify(text)}`);
+    vt.resize(30, 5);
+    if (vt.cols !== 30 || vt.rows !== 5) throw new Error("self-test: resize did not apply");
+  } finally { try { vt.dispose(); } catch { } }
+}
 export const engineName = () => implName;
-export const engines = () => Object.keys(BACKENDS);
+/** { wanted, running, error }: error = why an add-on engine was not used. */
+export const engineStatus = () => ({ wanted: wanted || implName, running: implName, error: loadError });
+/** Built-in engines plus installed add-ons. */
+export function engines({ dir = engineDir() } = {}) {
+  let addons = [];
+  try { addons = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { }
+  return [...Object.keys(BUILTIN), ...addons.filter((n) => !BUILTIN[n])];
+}
 
 /** A new terminal from the loaded engine (call loadEngine first). */
 export function createVT(opts) {

@@ -195,6 +195,9 @@ const HELP = `tsm — session manager for ta / pi
             volume 0.5 | test [done|request] | agent <name> on|off
                                chime when an agent finishes / needs you
   tsm pair [name] | ls | rm <id>  pair the phone app (QR code), list or revoke phones
+  tsm engine ls | install <name> | rm <name>
+                               optional terminal engines (add-ons, not part of tsm);
+                               use one with  "engine": "<name>"  in config, then  tsm restart
   tsm redraw [pane] | --all    make the program repaint its screen (stale after a bad restart)
   tsm edges [pane] [--json]    which sides touch another pane (herdr pane edges)
   tsm process-info [pane] [--json]
@@ -563,6 +566,8 @@ async function main() {
     if (await alive()) {
       const r = await call("tsm.ping"); console.log(`  ✓ running pid ${r.pid}, ${r.panes} panes`);
       // macOS: a server outside the login session (started over ssh) gives its panes no keychain.
+      // The terminal engine: an add-on asked for in config that could not be used.
+      if (r.engine) console.log(r.engine.error ? `  ! engine "${r.engine.wanted}" not used (${r.engine.error}); running on ${r.engine.running}` : `  ✓ engine ${r.engine.running}`);
       if (r.session && r.session !== "Aqua") console.log(`  ! runs in the "${r.session}" session, not your login session: its panes can't read the keychain (gh, git credentials). Fix: run  tsm stop && tsm  in a Terminal on this Mac (agents resume on their sessions)`);
     }
     else console.log("  · not running (tsm starts it)");
@@ -1000,6 +1005,24 @@ async function main() {
       for (const f of r.failed) console.log(`FAIL  ${f.pane}: ${f.error}`);
       console.error(`${r.moved.length} ${o["dry-run"] ? "to move" : "moved"}, ${r.skipped.length} busy (skipped), ${r.failed.length} failed`);
       return;
+    }
+    case "engine": {
+      const { engines, engineDir } = await import("./vt.mjs");
+      const { installEngine, removeEngine, KNOWN_ENGINES } = await import("./engines.mjs");
+      const sub = o._[0] || "ls";
+      if (sub === "ls") {
+        const { loadConfig } = await import("./common.mjs");
+        const want = loadConfig().engine || "xterm";
+        const running = (await alive()) ? (await call("tsm.ping")).engine : null;
+        for (const n of engines()) console.log(`${n === want ? "*" : " "} ${n}${n === "xterm" ? "  (built in)" : ""}${running?.running === n ? "  running" : ""}`);
+        for (const [n, k] of Object.entries(KNOWN_ENGINES)) if (!engines().includes(n)) console.log(`  ${n}  (not installed: tsm engine install ${n}; ${k.what})`);
+        if (running?.error) console.log(`! "${running.wanted}" not used: ${running.error}`);
+        console.log(`add-ons live in ${engineDir()}`);
+        return;
+      }
+      if (sub === "install") { const r = await installEngine(o._[1], { log: (m) => console.log(m) }); return console.log(`installed ${r.name} ${r.version} in ${r.dir}\nuse it:  "engine": "${r.name}"  in config, then  tsm restart`); }
+      if (sub === "rm" || sub === "remove") return console.log(removeEngine(o._[1]));
+      throw new Error("usage: tsm engine ls | install <name> | rm <name>");
     }
     case "pair": {
       // Phone app pairing through the relay: a QR code with the relay, this host and a fresh key.
