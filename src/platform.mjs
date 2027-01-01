@@ -234,3 +234,36 @@ export function handoffPending(dir, { existsSync, statSync, maxAgeMs = 30_000 })
   const f = join(dir, "handoff", "meta.json");
   try { return existsSync(f) && Date.now() - statSync(f).mtimeMs < maxAgeMs; } catch { return false; }
 }
+
+/**
+ * macOS: how to start the server in the user's login session from outside it (see
+ * startInLoginSession in cli.mjs). Pure, for tests: null when it is not needed (already
+ * in the login session "Aqua", or the session is unknown) or not possible (no GUI
+ * session: nobody is logged in at the screen, a server box).
+ */
+export function loginSessionPlan({ session, gui, uid, node, flags = [], server, log, home, env = {} }) {
+  if (!session || session === "Aqua" || !gui) return null;
+  const x = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // The environment the server would have had: what tsm and its panes read (PATH, TSM_*,
+  // HOME, LANG, TERM-ish), never SSH_* (that session ends when ssh does).
+  const keep = Object.entries(env).filter(([k]) => !/^SSH_|^LAUNCH_|^__CF|^XPC_|^TMPDIR$|^_$|^OLDPWD$|^PWD$|^SHLVL$/.test(k));
+  const label = "dev.tsm.server-start";
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- tsm: one-shot job that starts the tsm server in the login session. The shell backgrounds
+     the server and exits at once, so the job is over and a later bootout can't touch the server. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${label}</string>
+  <key>ProgramArguments</key><array>${["/bin/sh", "-c", '"$@" </dev/null &', "tsm-server", node, ...flags, server].map((a) => `<string>${x(a)}</string>`).join("")}</array>
+  <key>RunAtLoad</key><true/>
+  <key>AbandonProcessGroup</key><true/>
+  <key>WorkingDirectory</key><string>${x(home)}</string>
+  <key>StandardOutPath</key><string>${x(log)}</string>
+  <key>StandardErrorPath</key><string>${x(log)}</string>
+  <key>EnvironmentVariables</key><dict>${keep.map(([k, v]) => `<key>${x(k)}</key><string>${x(v)}</string>`).join("")}</dict>
+</dict>
+</plist>
+`;
+  return { domain: `gui/${uid}`, label, plist };
+}

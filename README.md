@@ -235,6 +235,10 @@ The version is `package.json` `"version"`. A release is a GitHub Release `vX.Y.Z
 
 Hosts install a release with brew or the Windows installer (see Install). Older npm installs (`npm i -g ./tsm-X.Y.Z.tgz`) still update the old way. The server checks for a newer release at start and hourly (the tap's formula, no login needed; cached 1 h in `~/.cache/tsm/update.json`); then **menu** (bottom right) shows **↑ menu** and **update tsm to X.Y.Z**. Update = `brew upgrade` (Homebrew), the new installer (Windows) or a checked `npm i -g` (old npm installs), then the live restart (agents keep running, the window reconnects). **restart tsm** is the live restart alone. Shell: `tsm --version`, `tsm version`, `tsm update [--force]`. A checkout (`~/git/tsm` linked as `~/.local/bin/tsm`) is never overwritten; `tsm update` says how to switch to a release install. `"updateCheck": false` or `TSM_UPDATE_CHECK=0` turns the check off.
 
+No GitHub CLI (`gh`) or login is needed for updates: the version comes from the public tap's formula (the public releases API as a fallback), and brew, the Windows installer or the release tarball over https (checked against its `.sha256`) install it.
+
+**macOS login session.** A server started from outside your login session (over ssh, `launchctl managername` says `Background`) can't read the login keychain, and neither can anything in its panes (gh, git credentials). Live restarts keep that session, so since 0.5.88 tsm started from ssh starts its server through launchd in your login session (`gui/<uid>`) when you are logged in at the screen; `tsm doctor` warns about a server that runs outside it (fix: `tsm stop && tsm` in a Terminal on that Mac). `TSM_NO_LOGIN_SESSION=1` turns this off.
+
 One client per terminal: after a restart or update the window reattaches inside the same process (no new `tsm a` is started), and a client that attaches on a terminal that already has one replaces it (the old one is told to exit, then signalled if it is stuck), so keys always go to the one client on screen.
 
 ## Terminal-agnostic (0.5.0)

@@ -8,7 +8,7 @@ import { mkdtempSync as mkdtempSyncFs, mkdirSync, writeFileSync, rmSync, readFil
 import { tmpdir } from "node:os";
 import net from "node:net";
 import { join, dirname } from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -476,11 +476,18 @@ test("release cycle: tsm update installs the newer release (sha256 checked) into
   execFileSync("npm", ["i", "-g", "--prefix", prefix, "--no-audit", "--no-fund", cur], { stdio: "ignore", timeout: 300000 });
   const tgz = pack(next, rel);
   writeFileSync(`${tgz}.sha256`, `${execFileSync("shasum", ["-a", "256", tgz], { encoding: "utf8" }).split(" ")[0]}  tsm-${next}.tgz\n`);
-  // Fake gh: `gh api …` prints the tag, `gh release download … -D dir` copies the files.
+  // A local "GitHub" (no gh, no login: tsm downloads releases over https): the releases API
+  // answers the tag, /<repo>/releases/download/<tag>/<file> serves the files. In a child
+  // process: this test blocks in spawnSync. gh on PATH must not be used: a fake one fails.
   const bin = join(W, "bin"); mkdirSync(bin);
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase "$1" in api) echo v${next};; release) while [ $# -gt 0 ]; do [ "$1" = -D ] && cp ${rel}/* "$2"; shift; done;; esac\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\necho 'gh must not be used' >&2; exit 1\n", { mode: 0o755 });
+  const portFile = join(W, "port");
+  const srv = spawn(process.execPath, ["-e", `const h=require("http"),f=require("fs"),p=require("path");const s=h.createServer((q,r)=>{if(q.url.startsWith("/repos/")){r.setHeader("content-type","application/json");return r.end(JSON.stringify([{tag_name:"v${next}"}]))}const m=/\\/releases\\/download\\/[^/]+\\/([^/?]+)$/.exec(q.url);const file=m&&p.join(${JSON.stringify(rel)},m[1]);if(!file||!f.existsSync(file)){r.statusCode=404;return r.end()}r.end(f.readFileSync(file))});s.listen(0,"127.0.0.1",()=>f.writeFileSync(${JSON.stringify(portFile)},String(s.address().port)))`], { stdio: "ignore" });
+  srv.unref(); process.once("exit", () => srv.kill()); // gone even when an assertion fails
+  for (let i = 0; i < 50 && !existsSyncFs(portFile); i++) spawnSync("sleep", ["0.1"]);
+  const gh = `http://127.0.0.1:${readFileSync(portFile, "utf8")}`;
   const T = mkdtempSync(join(tmpdir(), "tsm-relsrv-"));
-  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_PANE: "", XDG_CACHE_HOME: join(W, "cache"), PATH: sandboxPath(W, bin, join(prefix, "bin")) };
+  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_PANE: "", TSM_TAP: "", TSM_GITHUB_URL: gh, TSM_GITHUB_API: gh, XDG_CACHE_HOME: join(W, "cache"), PATH: sandboxPath(W, bin, join(prefix, "bin")) };
   const U = (...x) => spawnSync(join(prefix, "bin", "tsm"), x, { env: e, encoding: "utf8", timeout: 120000 });
   // Guard: the user's real tsm installs must come out of this test untouched.
   const realInstalls = (process.env.PATH || "").split(":").map((d) => join(d, "tsm")).filter((f) => existsSyncFs(f)).map((f) => { try { const r = require("node:fs").realpathSync(f); return [r, readFileSync(join(dirname(dirname(r)), "package.json"), "utf8")]; } catch { return [f, ""]; } });
@@ -503,7 +510,7 @@ test("release cycle: tsm update installs the newer release (sha256 checked) into
   const bad = U("update", "--force");
   assert.notEqual(bad.status, 0); assert.match(bad.stderr, /checksum mismatch/);
   for (const [f, pj] of realInstalls) { let now = ""; try { now = readFileSync(join(dirname(dirname(require("node:fs").realpathSync(f))), "package.json"), "utf8"); } catch { } assert.equal(now, pj, `real install ${f} untouched`); }
-  U("stop");
+  U("stop"); srv.kill();
 });
 
 test("restart (handoff) twice: exactly one client process stays on the terminal, and typing still reaches the pane", () => {
@@ -2089,6 +2096,22 @@ test("phone relay end to end: pair, sealed requests, stream, history, new sessio
   assert.equal(r.status, 0, r.stdout.slice(-3000) + r.stderr.slice(-1000));
   assert.match(r.stdout, /ALL PASS/);
 });
+test("macOS login session: a server started from ssh (Background) is started through launchd in gui/<uid>; not from Aqua or without a GUI session", async () => {
+  const { loginSessionPlan } = await import(join(root, "src/platform.mjs"));
+  const base = { uid: 501, node: "/opt/node", flags: ["--max-semi-space-size=1"], server: "/x/src/server.mjs", log: "/h/.tsm/server.log", home: "/h", env: { PATH: "/bin", HOME: "/h", TSM_DIR: "/h/.tsm", SSH_AUTH_SOCK: "/tmp/agent", SSH_CONNECTION: "1 2 3 4", LANG: "en_US.UTF-8" } };
+  assert.equal(loginSessionPlan({ ...base, session: "Aqua", gui: true }), null, "already in the login session");
+  assert.equal(loginSessionPlan({ ...base, session: "Background", gui: false }), null, "nobody logged in at the screen");
+  assert.equal(loginSessionPlan({ ...base, session: "", gui: true }), null, "unknown session");
+  const p = loginSessionPlan({ ...base, session: "Background", gui: true });
+  assert.equal(p.domain, "gui/501");
+  assert.match(p.plist, /<string>\/bin\/sh<\/string><string>-c<\/string><string>"\$@" &lt;\/dev\/null &amp;<\/string><string>tsm-server<\/string><string>\/opt\/node<\/string><string>--max-semi-space-size=1<\/string><string>\/x\/src\/server.mjs<\/string>/, "the shell backgrounds the server and exits");
+  assert.match(p.plist, /<key>AbandonProcessGroup<\/key><true\/>/);
+  assert.match(p.plist, /<key>TSM_DIR<\/key><string>\/h\/.tsm<\/string>/, "tsm's env goes along");
+  assert.doesNotMatch(p.plist, /SSH_/, "nothing from the ssh session");
+  assert.doesNotMatch(p.plist, /KeepAlive/, "one shot: launchd doesn't restart it");
+  if (process.platform === "darwin") assert.equal(spawnSync("plutil", ["-lint", "-"], { input: p.plist, encoding: "utf8" }).status, 0, "a valid plist");
+});
+
 test("phone folders skip temp folders (macOS /var/folders, /tmp, Windows %TEMP%), keep real ones", async () => {
   const { isTempDir } = await import(join(root, "src/remote.mjs"));
   const { tmpdir: td } = await import("node:os");

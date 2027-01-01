@@ -91,13 +91,50 @@ async function startServerProcess() {
     const { writeFileSync } = await import("node:fs");
     const { DIR } = await import("./common.mjs");
     startDetachedWin({ node: process.execPath, launcher: join(here, "win-launch.mjs"), env: process.env, cwd: PHOME, envFile: join(DIR, `launch-${process.pid}.json`), spawnSync, writeFileSync });
-  } else {
+  } else if (!(await startInLoginSession())) {
     const fd = openSync(LOG_FILE, "a");
     const c = spawn(process.execPath, [...SERVER_NODE_FLAGS, SERVER], { detached: true, stdio: ["ignore", fd, fd], env: process.env, cwd: PHOME });
     c.unref();
   }
-  for (let i = 0; i < 50; i++) { await new Promise((r) => setTimeout(r, 100)); if (await alive()) return; }
+  for (let i = 0; i < 50; i++) { await new Promise((r) => setTimeout(r, 100)); if (await alive()) { await forgetLoginJob(); return; } }
   throw new Error(`server did not start, see ${LOG_FILE}`);
+}
+
+/**
+ * macOS: a server started from outside the user's login session (over ssh: launchctl
+ * managername says "Background") can't read the login keychain, and every pane inherits
+ * that: gh, git credentials and the like fail in all its tabs. Live restarts keep the
+ * session, so the server never left it (a second Mac, 2026-12-30 .. 2027-01-01). When a
+ * GUI login session exists, start the server there through launchd (a one-shot job in
+ * gui/<uid>) instead. false = not needed or not possible: the caller starts it directly.
+ */
+async function startInLoginSession() {
+  // CI runners (a service session with a GUI user logged in) would start every test server through launchd.
+  if (process.platform !== "darwin" || process.env.TSM_NO_LOGIN_SESSION === "1" || process.env.CI) return false;
+  const { execFileSync } = await import("node:child_process");
+  const { writeFileSync, unlinkSync } = await import("node:fs");
+  const { DIR } = await import("./common.mjs");
+  const { loginSessionPlan } = await import("./platform.mjs");
+  let session = "", gui = false;
+  try { session = execFileSync("launchctl", ["managername"], { encoding: "utf8", timeout: 3000 }).trim(); } catch { }
+  try { execFileSync("launchctl", ["print", `gui/${process.getuid()}`], { stdio: "ignore", timeout: 3000 }); gui = true; } catch { }
+  const plan = loginSessionPlan({ session, gui, uid: process.getuid(), node: process.execPath, flags: SERVER_NODE_FLAGS, server: SERVER, log: LOG_FILE, home: PHOME, env: process.env });
+  if (!plan) return false;
+  const file = join(DIR, `${plan.label}.plist`);
+  try {
+    writeFileSync(file, plan.plist);
+    try { execFileSync("launchctl", ["bootout", plan.domain + "/" + plan.label], { stdio: "ignore", timeout: 5000 }); } catch { } // a leftover one-shot job
+    execFileSync("launchctl", ["bootstrap", plan.domain, file], { stdio: "ignore", timeout: 10000 });
+    return true;
+  } catch { return false; }
+  finally { try { unlinkSync(file); } catch { } }
+}
+
+/** The one-shot launchd job has done its work once the server answers: unregister it. */
+async function forgetLoginJob() {
+  if (process.platform !== "darwin") return;
+  const { execFileSync } = await import("node:child_process");
+  try { execFileSync("launchctl", ["bootout", `gui/${process.getuid()}/dev.tsm.server-start`], { stdio: "ignore", timeout: 5000 }); } catch { }
 }
 
 function parse(argv) {
@@ -226,7 +263,7 @@ async function main() {
     const kind = U.installKind();
     console.log(`tsm ${U.VERSION} (${{ brew: "Homebrew", winget: "Windows installer", npm: "npm install", checkout: "checkout" }[kind]}: ${U.runningInstall()})`);
     if (srv && srv.version !== U.VERSION) console.log(`server is running ${srv.version} — tsm restart loads ${U.VERSION}`);
-    if (!latest) console.log(`could not check for a newer release (needs gh logged in with access to ${U.REPO})`);
+    if (!latest) console.log(`could not check for a newer release (${U.TAP || U.REPO}); check the network`);
     else if (U.compareVersions(latest, U.VERSION) > 0) console.log(`${latest} is available: tsm update (or menu → update tsm)`);
     else console.log(`up to date (latest release ${latest})`);
     return;
@@ -523,7 +560,11 @@ async function main() {
     console.log("tools");
     for (const t of checkTools()) console.log(`  ${t.ok ? "✓" : "!"} ${t.name.padEnd(10)} ${t.ok ? "" : "missing: no "}${t.what}`);
     console.log("server");
-    if (await alive()) { const r = await call("tsm.ping"); console.log(`  ✓ running pid ${r.pid}, ${r.panes} panes`); }
+    if (await alive()) {
+      const r = await call("tsm.ping"); console.log(`  ✓ running pid ${r.pid}, ${r.panes} panes`);
+      // macOS: a server outside the login session (started over ssh) gives its panes no keychain.
+      if (r.session && r.session !== "Aqua") console.log(`  ! runs in the "${r.session}" session, not your login session: its panes can't read the keychain (gh, git credentials). Fix: run  tsm stop && tsm  in a Terminal on this Mac (agents resume on their sessions)`);
+    }
     else console.log("  · not running (tsm starts it)");
     const herdr = process.env.TSM_HERDR_SOCKET || (IS_WIN ? "\\\\.\\pipe\\" + join(process.env.APPDATA || join(PHOME, "AppData", "Roaming"), "herdr", "herdr.sock") : join(PHOME, ".config", "herdr", "herdr.sock"));
     const up = IS_WIN ? await new Promise((r) => { const c = net.createConnection(herdr); c.on("connect", () => { c.destroy(); r(true); }); c.on("error", () => r(false)); setTimeout(() => r(false), 1500); }) : existsSync(herdr);

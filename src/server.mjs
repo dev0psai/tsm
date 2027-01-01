@@ -1543,6 +1543,14 @@ function guardSelf(a, hits, what) {
   throw new Error(`refusing: this command runs in pane ${me.id}, which is in ${what}; closing it would end the caller too. Run it from another terminal, or add --self`);
 }
 
+/** macOS: the launchd session this server runs in ("Aqua" = the login session; "Background" = ssh & co: no keychain for its panes). */
+let macSessionName;
+function macSession() {
+  if (process.platform !== "darwin") return null;
+  if (macSessionName === undefined) { try { macSessionName = execFileSync("launchctl", ["managername"], { encoding: "utf8", timeout: 3000 }).trim() || null; } catch { macSessionName = null; } }
+  return macSessionName;
+}
+
 function liveRows() { return Math.max(50, Math.min(Number(config.liveScrollback ?? 200), Number(config.scrollback ?? 5000))); }
 
 function writeInput(p, text, enter) {
@@ -1610,7 +1618,7 @@ async function api(method, a = {}, client) {
       const m = process.memoryUsage();
       if (a.gc && typeof globalThis.gc === "function") globalThis.gc(); // TSM_NODE_FLAGS=--expose-gc: measure what is kept, not garbage
       const m2 = a.gc ? process.memoryUsage() : m;
-      const r = { pid: process.pid, panes: panes.size, mem: { rss: m2.rss, heapUsed: m2.heapUsed, external: m2.external, arrayBuffers: m2.arrayBuffers } };
+      const r = { pid: process.pid, panes: panes.size, mem: { rss: m2.rss, heapUsed: m2.heapUsed, external: m2.external, arrayBuffers: m2.arrayBuffers }, session: macSession() };
       // a.detail: what each pane holds (live terminal rows, compact history, images), for memory work.
       if (a.detail) r.detail = [...panes.values()].map((p) => ({
         id: p.id, state: p.state, cols: p.term?.cols, rows: p.term?.rows, termRows: p.term?.length ?? null,
@@ -2724,7 +2732,7 @@ async function handoffInner(opts = {}) {
  * exit; src/win-update.mjs (a copy, started through WMI) installs it once this
  * process has let go of conpty.node, then starts the server again. Agents
  * resume on their sessions. `a.tgz`: install this local tarball instead of
- * downloading (machines without gh).
+ * downloading.
  */
 async function updateWindows(a = {}) {
   let tgz = a.tgz, to = a.to || "", prefixes, setup = "";

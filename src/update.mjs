@@ -2,12 +2,13 @@
 //   - a version is package.json "version"; a release is a GitHub Release vX.Y.Z
 //     of dev0psai/tsm with tsm-X.Y.Z.tgz + .sha256 (published by
 //     .github/workflows/release.yml when a tag is pushed);
-//   - the latest tag comes from the tap's formula, then `gh api`, then the
-//     public API over https (GH_TOKEN / GITHUB_TOKEN if set); failures are silent;
+//   - the latest tag comes from the tap's formula, then the public API over https
+//     (GH_TOKEN / GITHUB_TOKEN if set); failures are silent. No gh needed anywhere;
 //   - the answer (a failed lookup too) is cached 1 hour in ~/.cache/tsm/update.json,
 //     shared by the server, the CLI and every machine user on the host;
-//   - update = gh release download + sha256 check + npm i -g into every tsm
-//     install on PATH, then the server's live restart (agents keep running).
+//   - update: brew upgrade (Homebrew), the new setup.exe (Windows installer), or the
+//     release tarball over https + sha256 check + npm i -g into every tsm install on
+//     PATH (older npm installs); then the server's live restart (agents keep running).
 // A git checkout (no npm install, e.g. ~/git/tsm linked as ~/.local/bin/tsm)
 // is never overwritten: update says how to switch to a release install.
 // TSM_UPDATE_CHECK=0 or config.updateCheck = false turns the check off.
@@ -20,6 +21,9 @@ import { delimiter, dirname, join } from "node:path";
 import { IS_WIN, modPath, exeNames } from "./platform.mjs";
 
 export const REPO = process.env.TSM_REPO || "dev0psai/tsm";
+// Where releases and the API live (tests point these at a local server).
+const GH_WEB = (process.env.TSM_GITHUB_URL || "https://github.com").replace(/\/$/, "");
+const GH_API = (process.env.TSM_GITHUB_API || "https://api.github.com").replace(/\/$/, "");
 /** The public tap (brew formula, release tarballs, Windows installer): no GitHub login needed. */
 export const TAP = process.env.TSM_TAP ?? "dev0psai/homebrew-tsm"; // TSM_TAP="": don't read the tap (tests)
 
@@ -65,13 +69,20 @@ const cacheFile = (env) => join(env.XDG_CACHE_HOME || join(homedir(), ".cache"),
 
 function run(cmd, args, o = {}) {
   return new Promise((resolve, reject) => {
-    // Windows: npm / gh may be .cmd shims, which only cmd.exe can run.
+    // Windows: npm may be a .cmd shim, which only cmd.exe can run.
     if (IS_WIN && !/\.exe$/i.test(cmd)) { args = ["/d", "/s", "/c", cmd, ...args]; cmd = process.env.ComSpec || "cmd.exe"; }
     execFile(cmd, args, { cwd: o.cwd, windowsHide: true, timeout: o.timeout ?? 180_000, env: { ...process.env, GH_PROMPT_DISABLED: "1" }, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
       if (err) reject(new Error(`${cmd} ${args[0] ?? ""}: ${(stderr || err.message).trim().split("\n").slice(-3).join(" ")}`));
       else resolve(stdout);
     });
   });
+}
+
+/** GET a release file (public repo) as a Buffer; a test can point REPO at a local server. */
+export async function download(u) {
+  const r = await fetch(u, { signal: AbortSignal.timeout(120_000) });
+  if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`);
+  return Buffer.from(await r.arrayBuffer());
 }
 
 /** Latest version from the public tap's formula (url …/tsm-X.Y.Z.tgz): works without any GitHub login. */
@@ -84,18 +95,17 @@ async function viaTap(env) {
     return m ? `v${m[1]}` : undefined;
   } catch { return undefined; }
 }
-const viaGh = (env) => run("gh", ["api", `repos/${REPO}/releases?per_page=1`, "-q", ".[0].tag_name"], { timeout: TIMEOUT_MS }).then((o) => o.trim() || undefined, () => undefined);
 async function viaHttps(env) {
   const token = env.GH_TOKEN || env.GITHUB_TOKEN;
   try {
-    const r = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=1`, { headers: { Accept: "application/vnd.github+json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const r = await fetch(`${GH_API}/repos/${REPO}/releases?per_page=1`, { headers: { Accept: "application/vnd.github+json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!r.ok) return undefined;
     return (await r.json())[0]?.tag_name;
   } catch { return undefined; }
 }
 
 /** Latest release tag ("v0.2.0"), from cache or GitHub; undefined when unknown. */
-export async function latestRelease({ env = process.env, fetchers = [viaTap, viaGh, viaHttps], now = Date.now(), force = false } = {}) {
+export async function latestRelease({ env = process.env, fetchers = [viaTap, viaHttps], now = Date.now(), force = false } = {}) {
   const file = cacheFile(env);
   if (!force) try { const c = JSON.parse(readFileSync(file, "utf8")); if (now - c.checked < TTL_MS) return c.latest; } catch { }
   let latest;
@@ -177,7 +187,7 @@ export async function selfUpdate(current = VERSION, o = {}) {
   const env = o.env || process.env, log = o.log || (() => { });
   if (installKind() === "brew" && !o.npm) return brewUpdate(current, o);
   const tag = await latestRelease({ env, force: true });
-  if (!tag) throw new Error(`could not find the latest release of ${REPO} (needs gh logged in with access to the repo)`);
+  if (!tag) throw new Error(`could not find the latest tsm release (${TAP || REPO}); check the network`);
   const to = tag.replace(/^v/, "");
   if (compareVersions(to, current) <= 0 && !o.force) return undefined;
   const targets = installs(env);
@@ -185,15 +195,13 @@ export async function selfUpdate(current = VERSION, o = {}) {
   const dir = mkdtempSync(join(tmpdir(), "tsm-update-"));
   try {
     log(`downloading ${tag}…`);
-    await run("gh", ["release", "download", tag, "-R", REPO, "-p", "tsm-*.tgz", "-p", "tsm-*.tgz.sha256", "-D", dir]);
+    // The release tarball and its checksum over https (the repo is public; no gh, no login).
     const tgz = join(dir, `tsm-${to}.tgz`);
-    if (!existsSync(tgz)) throw new Error(`release ${tag} has no tsm-${to}.tgz`);
-    const sum = `${tgz}.sha256`;
-    if (existsSync(sum)) {
-      const want = readFileSync(sum, "utf8").trim().split(/\s+/)[0];
-      const got = createHash("sha256").update(readFileSync(tgz)).digest("hex");
-      if (want !== got) throw new Error(`checksum mismatch for tsm-${to}.tgz`);
-    } else log("no .sha256 in the release; installing unchecked");
+    const base = `${GH_WEB}/${REPO}/releases/download/${tag}/`;
+    writeFileSync(tgz, await download(base + `tsm-${to}.tgz`));
+    const want = String(await download(base + `tsm-${to}.tgz.sha256`)).trim().split(/\s+/)[0].toLowerCase();
+    const got = createHash("sha256").update(readFileSync(tgz)).digest("hex");
+    if (want !== got) throw new Error(`checksum mismatch for tsm-${to}.tgz`);
     const result = { from: current, to, installed: [], failed: {} };
     // Windows: the running server holds node-pty's conpty.node open, so npm
     // can't replace it (EBUSY). Hand the verified tarball back; the server
@@ -276,9 +284,9 @@ export async function downloadSetup(current = VERSION, o = {}) {
   if (!tag) throw new Error(`could not find the latest tsm release (${TAP})`);
   const to = tag.replace(/^v/, "");
   if (compareVersions(to, current) <= 0 && !o.force) return undefined;
-  const name = `tsm-${to}-setup.exe`, base = `https://github.com/${REPO}/releases/download/v${to}/`;
+  const name = `tsm-${to}-setup.exe`, base = `${GH_WEB}/${REPO}/releases/download/v${to}/`;
   log(`downloading ${name}…`);
-  const get = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(120_000) }); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return Buffer.from(await r.arrayBuffer()); };
+  const get = download;
   const exe = await get(base + name);
   const want = String(await get(base + name + ".sha256")).trim().split(/\s+/)[0].toLowerCase();
   const got = createHash("sha256").update(exe).digest("hex");
