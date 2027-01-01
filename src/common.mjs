@@ -103,6 +103,8 @@ export const DEFAULT_CONFIG = {
   restore: true,
   scrollback: 5000,
   fps: 60,
+  // Frame rate while panes stream output and you are not typing (0 = always `fps`).
+  streamFps: 30,
   // "ta" (default): colours follow ta's theme live (its /settings →
   // theme, TA_THEME, pi's theme when that is "pi"); picking a theme
   // in tsm (menu → theme) writes ta's setting, so both stay in step.

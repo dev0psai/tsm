@@ -553,7 +553,7 @@ Your file is merged over the defaults in `src/common.mjs`. Apply changes with `t
   },
   "hooks": { "blocked": "osascript -e 'display notification \"'\"$TSM_MSG\"'\" with title \"tsm: '\"$TSM_NAME\"'\"'" },
   "theme": { "accent": "#ff8800" },
-  "fps": 60, "scrollback": 5000
+  "fps": 60, "streamFps": 30, "scrollback": 5000
 }
 ```
 Hooks run on `blocked`, `done` and `exit`. They get `TSM_PANE`, `TSM_NAME`, `TSM_STATE`, `TSM_MSG` and `TSM_CWD`.
@@ -561,7 +561,10 @@ Hooks run on `blocked`, `done` and `exit`. They get `TSM_PANE`, `TSM_NAME`, `TSM
 ## Performance (measured on an M1 Max)
 - Session index: 903 files / 6.4 GB in about 3.1 s cold. After that, about 13 ms, because only changed files are re-read, and only their head and tail windows.
 - Server: about 84 MB RSS with one ta pane, 0% CPU when idle.
-- Attached: rendering is capped at `fps` with row diffing. A flood of 200k lines produced about 306 KB of client output.
+- Attached: rendering is capped at `fps` (60) with row diffing. A flood of 200k lines produced about 306 KB of client output.
+- While panes stream output and you are not typing, the window draws at `streamFps` (30; 0 = always `fps`). Typing or clicking switches back to `fps` for half a second.
+- In a split, the other panes' painted rows are reused until that pane gets output or scrolls.
+- 10 streaming panes in one tab at 200×50 (0.5.92 vs 0.5.91, 6 runs each): the window takes about 7.7% of a core instead of 9.4%; with 10 idle panes, 1.9% instead of 2.5%.
 - Keystroke echo through server and client: 5 ms median, 19 ms p90.
 
 ## Files

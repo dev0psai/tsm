@@ -236,6 +236,42 @@ test("split view: attached client draws both panes; click focuses; typing goes t
   tsm("kill", a); tsm("kill", b);
 });
 
+test("split view: an unfocused pane's new output and its wheel scroll show up (its painted rows are cached)", () => {
+  // Three panes, focus on the left one throughout. The top-right pane has a few lines only, so
+  // new output lands without scrolling it: its scroll position stays, and only dropping the
+  // cached rows on output shows the new line. The bottom-right pane is full, for the wheel.
+  const a = tsm("new", "-d", "-n", "c-left", "--", "/bin/sh").stdout.trim();
+  const b = tsm("split", a, "-n", "c-short", "--", "/bin/sh").stdout.trim();
+  const c = tsm("split", b, "-v", "-n", "c-long", "--", "/bin/sh").stdout.trim();
+  tsm("send", b, "clear; echo SHORT-START");
+  tsm("send", c, "for i in $(seq 1 60); do echo SCROLL-$i; done; echo LONG-DONE");
+  assert.equal(tsm("wait-output", b, "^SHORT-START$", "--timeout", "15").status, 0, "short pane up");
+  assert.equal(tsm("wait-output", c, "^LONG-DONE$", "--timeout", "15").status, 0, "long pane up");
+  const m = (k, x, y, r) => `\x1b[<${k};${x};${y}${r ? "m" : "M"}`;
+  const send = (p, cmd) => `"${process.execPath}" "${join(root, "bin/tsm.mjs")}" send ${p} '${cmd}'`;
+  // drive.mjs prints each run command into its output; the marks are put together by the
+  // shell, so only the pane's real output contains them.
+  const steps = [
+    { sleep: 1200, show: "before" },
+    { run: send(b, 'X=SECOND; echo "$X-MARK"'), sleep: 1200, show: "after-output" },
+    // Output printed with a delay, landing between frames caused by typing in the left pane.
+    { run: send(b, 'sleep 0.4; X=THIRD; echo "$X-MARK"'), keys: "a", sleep: 150 },
+    { keys: "b", sleep: 150 }, { keys: "c", sleep: 150 }, { keys: "d", sleep: 150 }, { keys: "\x7f\x7f\x7f\x7f", sleep: 900, show: "between-frames" },
+    // Wheel up over the long pane (bottom right): 4 x 3 lines.
+    { keys: m(64, 110, 24, 0).repeat(4), sleep: 800, show: "wheeled" },
+  ];
+  const r = spawnSync(process.execPath, [join(root, "test/drive.mjs"), "a", a], { env: { ...env, STEPS: JSON.stringify(steps), COLS: "140", ROWS: "30" }, encoding: "utf8", timeout: 40000 });
+  const [before, afterOut, between, wheeled] = r.stdout.split(/^---- /m).slice(1);
+  assert.ok(before && afterOut && between && wheeled, "four screens:\n" + r.stdout.slice(0, 1500));
+  assert.match(before, /│SHORT-START/, "short pane drawn:\n" + before);
+  assert.doesNotMatch(before, /│SECOND-MARK/);
+  assert.match(afterOut, /│SECOND-MARK/, "new output in the unfocused pane reached the screen:\n" + afterOut);
+  assert.match(between, /│THIRD-MARK/, "output that arrived between frames reached the screen:\n" + between);
+  const last = (s) => Math.max(...[...s.matchAll(/SCROLL-(\d+)/g)].map((x) => +x[1]));
+  assert.ok(last(wheeled) < last(between), `wheel scrolled the unfocused pane (last visible ${last(between)} -> ${last(wheeled)})`);
+  tsm("kill", a); tsm("kill", b); tsm("kill", c);
+});
+
 test("synchronized output: the client does not paint a pane mid-frame (?2026h ... ?2026l), like herdr", () => {
   // A TUI that clears the screen inside its synchronized bracket and takes a while to draw the
   // new frame: the window must keep the old screen until ?2026l (no half-drawn frame).

@@ -12,7 +12,7 @@ import { DEFAULT_CONFIG, CONFIG_FILE, keySeq } from "./common.mjs";
 const TYPES = {
   prefix: ["string", "array"], bindings: "object", keys: "object", sidebar: "object", mouse: "boolean",
   defaultProfile: "string", autoStart: "boolean", prefixAsciiInput: "boolean", tabBar: "boolean", borderLabels: ["boolean", "string"], worktrees: "object", profiles: "object", hooks: "object", notify: ["boolean", "object"],
-  mouseScrollLines: "number", engine: "string", liveScrollback: "number", colorDepth: "string", wheelArrows: "boolean", showPrefix: "boolean", sound: "object", answers: "object", restore: "boolean", scrollback: "number", fps: "number",
+  mouseScrollLines: "number", engine: "string", liveScrollback: "number", colorDepth: "string", wheelArrows: "boolean", showPrefix: "boolean", sound: "object", answers: "object", restore: "boolean", scrollback: "number", fps: "number", streamFps: "number",
   colors: "string", theme: "object",
   // Not in the defaults:
   toasts: ["boolean", "object"], history: "boolean", historyLines: "number", windowTitle: "boolean", git: "boolean",
