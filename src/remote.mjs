@@ -17,7 +17,7 @@
 //
 // State (~/.tsm/remote.json, 0600): relay, hostId, hostSecret, phones {id: {name, key, added}}.
 
-import { randomBytes, createHash, createCipheriv, createDecipheriv } from "node:crypto";
+import { randomBytes, createHash, createCipheriv, createDecipheriv, hkdfSync } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
@@ -43,6 +43,16 @@ export function open(key, box) {
 }
 export const keyHash = (key) => createHash("sha256").update(b64u(key)).digest("hex");
 
+/**
+ * What a phone shows the relay to log in: a token derived from its box key (HKDF-SHA256), so the
+ * key that decrypts the traffic is never sent to the relay (a phone did that before tsm 0.5.91 /
+ * app 0.8.21). The relay stores sha256(token) only.
+ */
+export function phoneAuth(key) {
+  return b64u(hkdfSync("sha256", key, Buffer.from("tsm-relay"), Buffer.from("tsm phone auth v2"), 32));
+}
+export const authHash = (key) => createHash("sha256").update(phoneAuth(key)).digest("hex");
+
 /** The relay drops any box over this (Cloudflare caps a WebSocket message at 1 MiB). */
 export const MAX_BOX = 900_000;
 
@@ -61,6 +71,9 @@ export function fitEvents(key, make, events, limit = MAX_BOX - 50_000) {
   }
   return best;
 }
+
+/** How long a sealed request stays acceptable (the phone's and tsm's clocks may differ). */
+const REPLAY_WINDOW_MS = 10 * 60_000;
 
 /** What the QR code says. The phone keeps all of it; the relay only ever sees hostId + phoneId. */
 export function pairUri({ relay, hostId, phoneId, key, name }) {
@@ -292,14 +305,30 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
       if (m.type === "ready") {
         up = true; backoff = 1000;
         log("remote: connected to relay", relayUrl(), `(${Object.keys(st.phones).length} phones)`);
-        // Re-register phones the relay may not know yet (a fresh relay deployment).
-        const known = new Set((m.phones || []).map((p) => p.phoneId));
-        for (const [id, ph] of Object.entries(st.phones)) if (!known.has(id)) sock2.send(JSON.stringify({ type: "register", phoneId: id, keyHash: keyHash(unb64u(ph.key)), name: ph.name }));
+        // Register every phone on each connect: a fresh relay deployment may not know it, and an entry
+        // made before tsm 0.5.91 has only the key login (the relay keeps the phone's push token).
+        for (const [id, ph] of Object.entries(st.phones)) sock2.send(JSON.stringify(regMsg(id, ph)));
         for (const p of m.phones || []) if (p.online) phonesOnline.add(p.phoneId);
       } else if (m.type === "from") {
         const ph = st.phones[m.phoneId];
         if (!ph) return;
         let req; try { req = open(unb64u(ph.key), m.box); } catch { return log("remote: undecryptable box from", m.phoneId); }
+        // Replay guard (new apps seal "ts" and a fresh "rid" into each request; old ones do not).
+        if (req.ts !== undefined || ph.v2) {
+          const now = Date.now(), seen = seenRid.get(m.phoneId) || new Map();
+          if (typeof req.ts !== "number" || typeof req.rid !== "string" || Math.abs(now - req.ts) > REPLAY_WINDOW_MS || seen.has(req.rid)) {
+            return log("remote: replayed or stale request from", m.phoneId, "ignored");
+          }
+          seen.set(req.rid, now);
+          for (const [r, t] of seen) if (now - t > 2 * REPLAY_WINDOW_MS) seen.delete(r);
+          seenRid.set(m.phoneId, seen);
+          saveSeen();
+          if (!ph.v2) {
+            ph.v2 = true; save();
+            ws?.send(JSON.stringify(regMsg(m.phoneId, ph)));
+            log("remote: phone", ph.name, "logs in with a derived token; its key login is withdrawn");
+          }
+        }
         ph.seen = Date.now();
         handle(m.phoneId, req);
       } else if (m.type === "phone") {
@@ -324,6 +353,31 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   }
 
   const pendingRegs = new Map();
+  /**
+   * The relay's login entry for a phone: the derived token's hash, plus sha256(key) for an app that
+   * still logs in with its key (before 0.8.21). A phone that has sent one request from a newer app
+   * is marked v2 and loses the key login, so the key no longer opens anything at the relay.
+   */
+  const regMsg = (id, ph) => ({ type: "register", phoneId: id, authHash: authHash(unb64u(ph.key)), ...(ph.v2 ? {} : { keyHash: keyHash(unb64u(ph.key)) }), name: ph.name });
+  /**
+   * Request ids seen per phone within the replay window. Kept on disk too (remote-seen.json, written
+   * a second after a request), so a box replayed right after a tsm restart is still refused.
+   */
+  const seenFile = join(dir, "remote-seen.json");
+  const seenRid = new Map();
+  try {
+    const cut = Date.now() - 2 * REPLAY_WINDOW_MS;
+    for (const [id, list] of Object.entries(JSON.parse(readFileSync(seenFile, "utf8")))) seenRid.set(id, new Map(list.filter(([, t]) => t > cut)));
+  } catch { }
+  let seenTimer = null;
+  const saveSeen = () => {
+    if (seenTimer) return;
+    seenTimer = setTimeout(() => {
+      seenTimer = null;
+      try { writeFileSync(seenFile, JSON.stringify(Object.fromEntries([...seenRid].map(([id, m]) => [id, [...m]])))); chmodSync(seenFile, 0o600); } catch { }
+    }, 1000);
+    seenTimer.unref?.();
+  };
   /** New phone: a key, registered with the relay; returns the QR payload. */
   async function pair(name = "phone") {
     ensureIdentity();
@@ -333,10 +387,12 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
     const phoneId = b64u(randomBytes(12)), key = randomBytes(32);
     await new Promise((resolve, reject) => {
       const t = setTimeout(() => { pendingRegs.delete(phoneId); reject(new Error("relay did not confirm the phone")); }, 8000);
+      t.unref?.();
       pendingRegs.set(phoneId, () => { clearTimeout(t); resolve(); });
-      ws.send(JSON.stringify({ type: "register", phoneId, keyHash: keyHash(key), name }));
+      // A new pairing gets no key login at all: only an app 0.8.21+ can use it.
+      ws.send(JSON.stringify({ type: "register", phoneId, authHash: authHash(key), name }));
     });
-    st.phones[phoneId] = { name, key: b64u(key), added: new Date().toISOString() };
+    st.phones[phoneId] = { name, key: b64u(key), added: new Date().toISOString(), v2: true };
     save();
     log("remote: paired phone", phoneId, name);
     return { phoneId, uri: pairUri({ relay: relayUrl(), hostId: st.hostId, phoneId, key, name: hostNameOf() }) };

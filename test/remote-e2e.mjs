@@ -6,7 +6,8 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { seal, open, isTempDir } from "../src/remote.mjs";
+import { randomUUID } from "node:crypto";
+import { seal, open, isTempDir, phoneAuth } from "../src/remote.mjs";
 
 const RELAY = process.env.RELAY || "http://127.0.0.1:8787";
 const TA = process.env.TSM_TEST_TA || join(process.env.HOME, "tim-agent/dist/cli.js");
@@ -43,13 +44,14 @@ let ok = true;
 const check = (name, cond, extra = "") => { if (!cond) ok = false; console.log(`${cond ? "PASS" : "FAIL"} ${name}${extra ? "  " + extra : ""}`); };
 
 /** A phone: parses the QR payload, talks through the relay with sealed boxes. */
-function phone(uri) {
+function phone(uri, { legacy = false } = {}) {
   const u = new URL(uri.replace(/^tsmpair:1\?/, "http://x/?"));
   const relay = u.searchParams.get("r"), hostId = u.searchParams.get("h"), phoneId = u.searchParams.get("p"), key = Buffer.from(u.searchParams.get("k"), "base64url");
   const ws = new WebSocket(`${relay.replace(/^http/, "ws")}/v1/phone/${hostId}`);
   const pushes = [], waiting = new Map(); let n = 0, ready = null, closed = null;
   const opened = new Promise((res, rej) => {
-    ws.onopen = () => ws.send(JSON.stringify({ type: "auth", phoneId, key: u.searchParams.get("k") }));
+    // App 0.8.21+: a token derived from the key; legacy: an older app that sends the key itself.
+    ws.onopen = () => ws.send(JSON.stringify(legacy ? { type: "auth", phoneId, key: u.searchParams.get("k") } : { type: "auth", phoneId, auth: phoneAuth(key) }));
     ws.onmessage = (ev) => {
       const m = JSON.parse(String(ev.data));
       if (m.type === "ready") { ready = m; res(m); }
@@ -60,13 +62,17 @@ function phone(uri) {
     };
     ws.onclose = (e) => { closed = e.code; rej(new Error(`closed ${e.code} ${e.reason}`)); };
   });
-  const req = (method, params = {}) => new Promise((res, rej) => {
+  let lastBox = null;
+  const req = (method, params = {}, extra = legacy ? {} : { ts: Date.now(), rid: randomUUID() }) => new Promise((res, rej) => {
     const id = `r${++n}`;
-    const tm = setTimeout(() => { waiting.delete(id); rej(new Error(`${method}: no answer`)); }, 15000);
+    const tm = setTimeout(() => { waiting.delete(id); rej(new Error(`${method}: no answer`)); }, extra.ts && Date.now() - extra.ts > 60_000 || !extra.ts && !legacy ? 3000 : 15000);
     waiting.set(id, (x) => { clearTimeout(tm); x.error ? rej(new Error(x.error)) : res(x.result); });
-    ws.send(JSON.stringify({ type: "box", box: seal(key, { id, method, params }) }));
+    lastBox = seal(key, { id, method, params, ...extra });
+    ws.send(JSON.stringify({ type: "box", box: lastBox }));
   });
-  return { opened, req, pushes, ws, phoneId, key, hostId, relay, closedCode: () => closed, readyMsg: () => ready };
+  /** Send a box again as it was (what someone holding relay traffic could do). */
+  const resend = (box) => ws.send(JSON.stringify({ type: "box", box }));
+  return { opened, req, resend, lastBox: () => lastBox, pushes, ws, phoneId, key, hostId, relay, closedCode: () => closed, readyMsg: () => ready };
 }
 
 try {
@@ -189,6 +195,21 @@ try {
   // 4. The relay cannot read anything: what crosses it is ciphertext.
   check("boxes are opaque (no plaintext in a box)", !Buffer.from(seal(ph.key, { secret: "391-plain" }), "base64url").toString("latin1").includes("391-plain"));
 
+  // 4b. Login and replay: the key never goes to the relay; an old box sent again is not acted on.
+  const legacyRes = await phone(pr.uri, { legacy: true }).opened.then(() => "connected", (e) => e.message);
+  check("new pairing: the key itself is not a relay login", /4003/.test(legacyRes), legacyRes);
+  await ph.req("hello");
+  const replay = ph.lastBox();
+  const count = () => (readFileSync(join(T, "server.log"), "utf8").match(/replayed or stale request/g) || []).length;
+  const n0 = count();
+  ph.resend(replay); // the same sealed box again: tsm ignores it
+  await sleep(800);
+  check("a box sent twice is ignored the second time", count() === n0 + 1, `log lines ${n0} -> ${count()}`);
+  const late = await ph.req("hello", {}, { ts: Date.now() - 11 * 60_000, rid: randomUUID() }).then(() => "answered", (e) => e.message);
+  check("a request older than 10 minutes is ignored", /no answer/.test(late) && count() === n0 + 2, late);
+  const bare = await ph.req("hello", {}, {}).then(() => "answered", (e) => e.message);
+  check("once a phone has sent stamped requests, an unstamped one is ignored", /no answer/.test(bare), bare);
+
   // 5. A forged phone (right id, wrong key) is refused by the relay.
   const forged = new URL(pr.uri.replace(/^tsmpair:1\?/, "http://x/?")); forged.searchParams.set("k", Buffer.alloc(32, 7).toString("base64url"));
   const bad = phone(`tsmpair:1?${forged.searchParams}`);
@@ -202,6 +223,48 @@ try {
   check("after a live restart tsm is back on the relay", back);
   const h2 = await ph.req("hello").catch((e) => e.message);
   check("the same phone works after the restart", !!h2?.host, typeof h2 === "string" ? h2 : "");
+
+  // 6b. A phone paired by tsm before 0.5.91 (the relay knows only sha256(key)) on an app before
+  //     0.8.21: it still logs in with its key. Once it sends one stamped request (the app was
+  //     updated), tsm withdraws the key login, and only the derived token works.
+  const old = JSON.parse(t("pair", "old phone", "--json").stdout || "{}");
+  const rj = JSON.parse(readFileSync(join(T, "remote.json"), "utf8"));
+  delete rj.phones[old.phoneId].v2; writeFileSync(join(T, "remote.json"), JSON.stringify(rj, null, 2));
+  t("restart"); // re-registers every phone: the old one gets its key login back
+  for (let i = 0, c = false; i < 60 && !c; i++) { await sleep(500); c = JSON.parse(t("pair", "ls", "--json").stdout || "{}").connected; }
+  await sleep(1000);
+  const op = phone(old.uri, { legacy: true });
+  const opRes = await op.opened.then(() => "connected", (e) => e.message);
+  const opHello = opRes === "connected" ? await op.req("hello").catch((e) => e.message) : opRes;
+  check("a pre-0.8.21 app still logs in with its key and works", !!opHello?.host, typeof opHello === "string" ? opHello : "");
+  op.ws.close();
+  const np = phone(old.uri);
+  await np.opened;
+  const npHello = await np.req("hello").catch((e) => e.message);
+  check("the same phone on a new app (derived token, stamped request) works", !!npHello?.host, typeof npHello === "string" ? npHello : "");
+  await sleep(800);
+  const op2 = await phone(old.uri, { legacy: true }).opened.then(() => "connected", (e) => e.message);
+  check("after that the key is no longer a relay login", /4003/.test(op2), op2);
+  check("remote.json marks the phone as moved (v2)", JSON.parse(readFileSync(join(T, "remote.json"), "utf8")).phones[old.phoneId].v2 === true);
+  np.ws.close();
+  t("pair", "rm", old.phoneId);
+
+  // 6c. A box from before a restart, sent again after it: still refused (the ids are on disk).
+  const keep = phone(pr.uri);
+  await keep.opened;
+  await keep.req("hello");
+  const boxBefore = keep.lastBox();
+  await sleep(1500); // written a second after the request
+  t("restart");
+  for (let i = 0, c = false; i < 60 && !c; i++) { await sleep(500); c = JSON.parse(t("pair", "ls", "--json").stdout || "{}").connected; }
+  const k2 = phone(pr.uri);
+  await k2.opened;
+  const nBefore = (readFileSync(join(T, "server.log"), "utf8").match(/replayed or stale request/g) || []).length;
+  k2.resend(boxBefore);
+  await sleep(1000);
+  const nAfter = (readFileSync(join(T, "server.log"), "utf8").match(/replayed or stale request/g) || []).length;
+  check("a box replayed after a tsm restart is still refused", nAfter === nBefore + 1, `${nBefore} -> ${nAfter}`);
+  k2.ws.close(); keep.ws.close();
 
   // 7. Unpair: the relay drops the phone.
   t("pair", "rm", ph.phoneId);

@@ -227,6 +227,8 @@ What the phone can do (each request is `{id, method, params}` in a sealed box; a
 | `close` | `pane` | closes the pane, and its space when that leaves it empty |
 | `seen` / `answer` | `pane` / `pane`, `approve` | marks a finished turn seen; Allow / Deny for a blocked agent |
 
+**Phone login and replays** (0.5.91, app 0.8.21): a phone logs in to the relay with a token derived from its box key (HKDF-SHA256), never the key itself; the relay keeps only its hash. Every request carries a timestamp and a random id; tsm acts on a box once and only within 10 minutes, and remembers the ids across a restart (`~/.tsm/remote-seen.json`, 0600). Phones paired before keep their key login until their first request from a newer app, which withdraws it.
+
 `phoneProfiles` (e.g. `["tim", "claude"]`, names from `profiles`) is the list the phone may start; default: only `phoneProfile` / `defaultProfile`.
 
 ## Releases, update and restart (ta's cycle)
