@@ -117,6 +117,16 @@ try {
   const notBlocked = await ph.req("answer", { pane, approve: true }).then(() => "answered", (e) => String(e.message || e));
   check("answer from the phone: refused when not blocked", /not blocked/.test(notBlocked), notBlocked);
 
+  // 2e. Send only after checking seen: a new message can start another agent turn.
+  const message = "hello from another session " + "x".repeat(300);
+  t("msg", pane, message);
+  let mnote = null;
+  for (let i = 0; i < 40 && !mnote; i++) {
+    await sleep(250);
+    mnote = ph.pushes.find((x) => x.push === "notify" && x.kind === "message" && x.pane === pane);
+  }
+  check("a message between sessions notifies the phone", mnote?.from === "test-host" && mnote.space === mine?.space && mnote.msg === message.slice(0, 297) + "…", JSON.stringify(mnote || {}).slice(0, 160));
+
   // 3. A new session from the phone, with a first prompt.
   const nw = await ph.req("new", { name: "from phone", prompt: "say hi" });
   let seen = false;
