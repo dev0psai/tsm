@@ -8,7 +8,7 @@
 // starts the old server, so tsm is never left down.
 //
 //   node win-update.mjs <params.json>
-//   params: { waitPid, tgz, prefix, npm, node, logFile, launcher, env }
+//   params: { waitPid, tgz, to, prefix, node, logFile, launcher, env }
 import { readFileSync, appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -24,7 +24,7 @@ if (alive(P.waitPid)) log("server", P.waitPid, "still running after 30 s; instal
 
 // 2. Install (retry a few times: Windows may hold the .node file a moment longer).
 //    P.setup: the tsm installer (winget install), run silently into its own folder;
-//    else npm i -g of the tarball into P.prefix (the old npm install).
+//    else the tarball into P.prefix (the old npm install).
 let ok = false, err = "";
 for (let i = 0; i < 5 && !ok && P.setup; i++) {
   const r = spawnSync(P.setup, ["/S", `/D=${P.prefix}`], { encoding: "utf8", windowsHide: true, timeout: 600000 });
@@ -32,28 +32,17 @@ for (let i = 0; i < 5 && !ok && P.setup; i++) {
   err = r.error ? r.error.message : `installer exit ${r.status}`;
   if (!ok) { log(`install attempt ${i + 1} failed: ${err}`); spawnSync(process.execPath, ["-e", "setTimeout(()=>{},2000)"]); }
 }
+// The npm install: next to the current one, swapped in when complete (installInto, from the version
+// that is still installed), so a helper that is killed midway leaves a tsm that starts.
 for (let i = 0; i < 5 && !ok && !P.setup; i++) {
-  // No dependency install scripts; then npm ci in the package (its npm-shrinkwrap.json: the
-  // dependency tree the release checked) and tsm's own postinstall.
-  const r = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", P.npm, "i", "-g", "--prefix", P.prefix, "--no-fund", "--no-audit", "--ignore-scripts", P.tgz], { encoding: "utf8", windowsHide: true, timeout: 300000 });
-  ok = r.status === 0;
-  err = (r.stderr || r.stdout || "").trim().split("\n").slice(-3).join(" ");
-  if (ok) {
-    const pkg = join(P.prefix, "node_modules", "tsm");
-    if (existsSync(join(pkg, "npm-shrinkwrap.json"))) {
-      const c = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", P.npm, "ci", "--omit=dev", "--ignore-scripts", "--no-fund", "--no-audit"], { cwd: pkg, encoding: "utf8", windowsHide: true, timeout: 600000 });
-      ok = c.status === 0;
-      if (!ok) err = `npm ci: ${(c.stderr || c.stdout || "").trim().split("\n").slice(-3).join(" ")}`;
-    }
-    if (ok) {
-      // node-pty's own install script (prebuilt check, conpty files): the one dependency script tsm needs.
-      const rb = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", P.npm, "rebuild", "node-pty", "--no-fund", "--no-audit"], { cwd: pkg, encoding: "utf8", windowsHide: true, timeout: 600000 });
-      ok = rb.status === 0;
-      if (!ok) err = `npm rebuild node-pty: ${(rb.stderr || rb.stdout || "").trim().split("\n").slice(-3).join(" ")}`;
-    }
-    if (ok) spawnSync(process.execPath, [join(pkg, "scripts", "postinstall.mjs")], { cwd: pkg, windowsHide: true, timeout: 300000 });
+  try {
+    const U = await import(pathToFileURL(join(P.launcher, "..", "update.mjs")).href);
+    await U.installInto(P.prefix, P.tgz, P.to, P.cwd);
+    ok = true;
+  } catch (e) {
+    err = e.message;
+    log(`install attempt ${i + 1} failed: ${err}`); spawnSync(process.execPath, ["-e", "setTimeout(()=>{},2000)"]);
   }
-  if (!ok) { log(`install attempt ${i + 1} failed: ${err}`); spawnSync(process.execPath, ["-e", "setTimeout(()=>{},2000)"]); }
 }
 log(ok ? `installed ${P.setup || P.tgz}` : `install failed, starting the previous version again: ${err}`);
 
