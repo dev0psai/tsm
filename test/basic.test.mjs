@@ -1547,7 +1547,8 @@ test("plugins: a script in the plugins dir hears pane events; a broken one is sk
   assert.match(log, /plugin loaded: a\.mjs/);
   assert.match(log, /plugin bad\.mjs failed: nope/);
   assert.match(log, new RegExp(`plugin: created ${a}`), "plugin heard the new pane");
-  assert.match(log, /plugin: started 0\.5\./);
+  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.ok(log.split("\n").some((l) => l.endsWith(`plugin: started ${version}`)), log);
   t("stop"); rmSync(T, { recursive: true, force: true });
 });
 
