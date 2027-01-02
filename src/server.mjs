@@ -2714,6 +2714,8 @@ async function handoffInner(opts = {}) {
       sessionPath: p.sessionPath, sessionId: p.sessionId, isShell: !!p.isShell, activity: p.activity, changed: p.changed, cwd: p.cwd, meta: p.meta || null, activityMsg: p.activityMsg || "", inbox: p.inbox || [] })),
   };
   save();
+  // Who is doing this handoff (PLAT.handoffPending): written before meta.json, so that never stands alone.
+  writeFileSync(join(dir, "owner"), String(process.pid));
   writeFileSync(join(dir, "meta.json"), JSON.stringify(meta));
   // Stop reading: from here the new server owns the output.
   for (const p of live) { try { p.pty._socket?.pause(); p.pty._socket?.removeAllListeners("data"); p.pty._rs?.pause(); p.pty._rs?.removeAllListeners("data"); } catch { } }
@@ -2735,6 +2737,7 @@ async function handoffInner(opts = {}) {
     stdio: ["ignore", out, out, ...fds],
   });
   child.unref();
+  if (child.pid) writeFileSync(join(dir, "owner"), `${process.pid} ${child.pid}`);
   log("handoff: started", child.pid, "with", fds.length, "panes");
   void fork;
   // Our clients: tell them to reconnect, then go.

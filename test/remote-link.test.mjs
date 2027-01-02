@@ -103,14 +103,15 @@ test("remote link: notes made while the relay is down arrive once it is back", {
     assert.equal(r.notify({ kind: "blocked", pane: "p1", space: "one" }), 0);
     assert.equal(r.notify({ kind: "done", pane: "p2", space: "one" }), 0);
     assert.equal(r.notify({ kind: "done", pane: "p1", space: "one", msg: "newer" }), 0); // replaces the older p1 note
+    for (const msg of ["one", "two"]) assert.equal(r.notify({ kind: "message", pane: "p1", space: "one", from: "p9", msg }), 0); // both kept
     await sleep(1500);
     assert.equal(ph.got.length, 1, "nothing was written into the dead connection");
     R.state.refuse = false;
-    assert.ok(await until(() => r.status().connected && ph.got.length >= 4, 20000), "notes arrive after the reconnect");
+    assert.ok(await until(() => r.status().connected && ph.got.length >= 6, 20000), "notes arrive after the reconnect");
     await sleep(300);
-    // The first note (before the outage) and the three kept ones, each once; the older p1 note was replaced.
-    assert.deepEqual(ph.got.filter((x) => x.push === "notify").map((n) => [n.pane, n.kind, n.msg ?? null]), [["p1", "done", null], ["p1", "done", "newer"], ["p1", "blocked", null], ["p2", "done", null]]);
-    assert.equal(ph.got.length, 4, "each once");
+    // The first note (before the outage) and the five kept ones, each once; the older p1 note was replaced.
+    assert.deepEqual(ph.got.filter((x) => x.push === "notify").map((n) => [n.pane, n.kind, n.msg ?? null]), [["p1", "done", null], ["p1", "done", "newer"], ["p1", "blocked", null], ["p2", "done", null], ["p1", "message", "one"], ["p1", "message", "two"]]);
+    assert.equal(ph.got.length, 6, "each once");
   } finally { r.stop(); T.close(); R.close(); }
 });
 

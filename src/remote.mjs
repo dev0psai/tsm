@@ -530,12 +530,13 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
    * that is connected (the app shows it as a notification). Phones that are offline
    * get it from FCM when that is configured (config "fcm").
    */
-  /** Notes made while the relay was down, newest per pane and kind. */
+  /** Notes made while the relay was down: every message, else the newest per pane and kind. */
   const heldNotes = [];
   /** Notes sent since the relay last answered: written into a dead connection, they are sent again. */
   let unproven = [];
   function hold(n) {
-    const i = heldNotes.findIndex((x) => x.pane === n.pane && x.kind === n.kind);
+    // A newer state replaces the older one; messages are each their own text, all are kept.
+    const i = n.kind === "message" ? -1 : heldNotes.findIndex((x) => x.pane === n.pane && x.kind === n.kind);
     if (i >= 0) heldNotes[i] = n; else heldNotes.push(n);
     if (heldNotes.length > 50) heldNotes.shift();
   }
