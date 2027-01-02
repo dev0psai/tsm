@@ -2766,7 +2766,7 @@ async function updateWindows(a = {}) {
     tgz = r.deferred.tgz; to = r.to; prefixes = r.deferred.prefixes;
   } else {
     if (!existsSync(tgz)) throw new Error(`no such file: ${tgz}`);
-    to ||= (/tsm-(\d+\.\d+\.\d+[^/\\]*)\.tgz$/.exec(tgz) || [])[1] || "the file's version";
+    to = UPDATE.tarballVersion(tgz); // from its package.json, and a wrong file is refused while the server still runs
     const local = join(TSM_DIR, `update-${Date.now()}.tgz`);
     copyFileSync(tgz, local); tgz = local;
   }
@@ -2780,7 +2780,7 @@ async function updateWindows(a = {}) {
   const params = join(TSM_DIR, `win-update-${process.pid}.json`);
   const launcher = join(UPDATE.pkgDirOf(prefixes[0]), "src", "win-launch.mjs");
   writeFileSync(params, JSON.stringify({
-    waitPid: process.pid, tgz, setup, prefix: prefixes[0], npm: "npm.cmd", node: nodeForChildren(), nodeFlags: PLAT.SERVER_NODE_FLAGS,
+    waitPid: process.pid, tgz, to, setup, prefix: prefixes[0], node: nodeForChildren(), nodeFlags: PLAT.SERVER_NODE_FLAGS,
     logFile: LOG_FILE, launcher, env: { ...process.env, TSM_WAIT_PID: String(process.pid) }, envFile: join(TSM_DIR, `launch-upd-${process.pid}.json`), cwd: HOME, selfCopy,
   }));
   // Same start path as the server itself: hidden, outside our job object, de-elevated.

@@ -68,52 +68,29 @@ Var PathVar
 
 Section "tsm" SEC_MAIN
   !insertmacro FIND_NODE
-  SetOutPath "$INSTDIR"
-  File "${TGZ}"
   DetailPrint "Installing tsm ${VERSION} into $INSTDIR ..."
-  ; An update over a running tsm: its server holds node-pty's conpty.node open and npm cannot
-  ; replace it (EBUSY). tsm update stops the server before it runs this setup; a manual run
-  ; over a running tsm asks to stop it first.
-  ; --ignore-scripts: no dependency runs code at install time, except node-pty's (rebuilt below).
-  nsExec::ExecToStack '"$NodeExe" "$NpmCli" install --global --prefix "$INSTDIR" --no-fund --no-audit --ignore-scripts "$INSTDIR\${TGZ}"'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    DetailPrint "$1"
-    MessageBox MB_ICONSTOP "npm install failed (exit $0). If tsm is running, quit it (tsm stop) and run this setup again." /SD IDOK
-    SetErrorLevel 2
-    Abort
-  ${EndIf}
-  ; npm resolves version ranges afresh for a tarball; npm ci in the package follows its
-  ; npm-shrinkwrap.json, so the dependencies are exactly the ones the release checked.
-  SetOutPath "$INSTDIR\node_modules\tsm"
-  nsExec::ExecToStack '"$NodeExe" "$NpmCli" ci --omit=dev --ignore-scripts --no-fund --no-audit'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    SetOutPath "$INSTDIR"
-    DetailPrint "$1"
-    MessageBox MB_ICONSTOP "npm ci (pinned dependencies) failed (exit $0). If tsm is running, quit it (tsm stop) and run this setup again." /SD IDOK
-    SetErrorLevel 2
-    Abort
-  ${EndIf}
-  ; node-pty's own install script (prebuilt check, conpty files): the one dependency script tsm needs.
-  nsExec::ExecToStack '"$NodeExe" "$NpmCli" rebuild node-pty --no-fund --no-audit'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    SetOutPath "$INSTDIR"
-    DetailPrint "$1"
-    MessageBox MB_ICONSTOP "npm rebuild node-pty failed (exit $0). If tsm is running, quit it (tsm stop) and run this setup again." /SD IDOK
-    SetErrorLevel 2
-    Abort
-  ${EndIf}
-  ; tsm's own postinstall (best effort, never fails the install).
-  nsExec::ExecToStack '"$NodeExe" "$INSTDIR\node_modules\tsm\scripts\postinstall.mjs"'
-  Pop $0
-  Pop $1
+  ; The tarball and the install steps go to the installer's temp folder; packaging\setup-install.mjs
+  ; installs next to the current tsm (pinned dependencies, no dependency scripts but node-pty's),
+  ; checks it and swaps it in. It refuses (exit 3) while a tsm server runs from this folder:
+  ; tsm update stops the server first, a manual run asks to.
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR\tsm\src"
+  File "src\update.mjs"
+  File "src\platform.mjs"
+  SetOutPath "$PLUGINSDIR\tsm\packaging"
+  File "packaging\setup-install.mjs"
+  SetOutPath "$PLUGINSDIR\tsm"
+  File "${TGZ}"
   SetOutPath "$INSTDIR"
-  Delete "$INSTDIR\${TGZ}"
+  nsExec::ExecToStack '"$NodeExe" "$PLUGINSDIR\tsm\packaging\setup-install.mjs" "$INSTDIR" "$PLUGINSDIR\tsm\${TGZ}" "${VERSION}" "$NpmCli"'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "$1"
+    MessageBox MB_ICONSTOP "The install failed (exit $0). If tsm is running, quit it (tsm stop) and run this setup again." /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
   ; tsm.cmd is an npm shim in $INSTDIR: put it on the user PATH. Never through
   ; ReadRegStr/WriteRegExpandStr: NSIS strings stop at 1024 chars, and a longer PATH read as
   ; "" was overwritten whole (ta's installer, 2026-12-28).

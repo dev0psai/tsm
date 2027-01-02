@@ -17,6 +17,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { delimiter, dirname, join } from "node:path";
 import { IS_WIN, modPath, exeNames } from "./platform.mjs";
 
@@ -202,13 +203,37 @@ export function lockPrefix(prefix, win = IS_WIN) {
   }
   throw new Error("another tsm update is running; try again when it is done");
 }
+/** The version inside a tsm release tarball (package/package.json), whatever the file is called. */
+export function tarballVersion(tgz) {
+  let pkg;
+  try {
+    const b = gunzipSync(readFileSync(tgz));
+    const str = (o, n) => b.toString("utf8", o, o + n).replace(/\0.*$/s, "");
+    for (let o = 0; o + 512 <= b.length && b[o];) {
+      const size = parseInt(str(o + 124, 12).trim() || "0", 8);
+      if (!(size >= 0)) break;
+      if (str(o, 100) === "package/package.json") { pkg = JSON.parse(b.toString("utf8", o + 512, o + 512 + size)); break; }
+      o += 512 + Math.ceil(size / 512) * 512;
+    }
+  } catch (e) { throw new Error(`${tgz} is not a tsm release tarball: ${e.message}`); }
+  if (pkg?.name !== "tsm" || !pkg.version) throw new Error(`${tgz} is not a tsm release tarball`);
+  return pkg.version;
+}
+/** Windows: a virus scanner, or a server that is just exiting, holds a file for a moment: wait up to 10 s. */
+function renameWait(from, to) {
+  for (let i = 0; ; i++) {
+    try { return renameSync(from, to); } catch (e) {
+      if (!IS_WIN || i >= 40 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
+}
 /** Put a finished install in place of the current one; the current one comes back if that fails. */
 export function swapInstall(staged, cur) {
-  const old = join(dirname(cur), `.tsm-old-${process.pid}`);
-  rmSync(old, { recursive: true, force: true });
+  const old = join(dirname(cur), `.tsm-old-${process.pid}-${Date.now()}`); // never the name of one still in use
   const had = existsSync(cur);
-  if (had) renameSync(cur, old);
-  try { renameSync(staged, cur); } catch (e) { if (had) renameSync(old, cur); throw e; }
+  if (had) renameWait(cur, old);
+  try { renameWait(staged, cur); } catch (e) { if (had) renameWait(old, cur); throw e; }
   try { rmSync(old, { recursive: true, force: true }); } catch { } // the next update removes it
 }
 /**
@@ -216,12 +241,15 @@ export function swapInstall(staged, cur) {
  * two renames. npm used to replace the live folder first and add the dependencies after: an update
  * killed in between left a tsm that could not start and called itself up to date.
  */
-export async function installInto(prefix, tgz, to, cwd) {
+export async function installInto(prefix, tgz, to, cwd, npm = npmFor(prefix)) {
+  const cur = pkgDirOf(prefix), mods = dirname(cur);
+  mkdirSync(mods, { recursive: true }); // a first install (the Windows installer)
   const unlock = lockPrefix(prefix);
   try {
-    const cur = pkgDirOf(prefix), mods = dirname(cur), npm = npmFor(prefix);
-    for (const f of readdirSync(mods)) if (/^\.tsm-(staging|old)-/.test(f)) rmSync(join(mods, f), { recursive: true, force: true });
-    const stage = join(mods, `.tsm-staging-${process.pid}`), staged = pkgDirOf(stage);
+    // Best effort: on Windows an old copy that a process still runs from cannot be removed yet.
+    const drop = (d) => { try { rmSync(d, { recursive: true, force: true }); } catch { } };
+    for (const f of readdirSync(mods)) if (/^\.tsm-(staging|old)-/.test(f)) drop(join(mods, f));
+    const stage = join(mods, `.tsm-staging-${process.pid}-${Date.now()}`), staged = pkgDirOf(stage);
     try {
       // No dependency runs code at install time; tsm's own postinstall runs after they are pinned.
       await run(npm.cmd, [...npm.args, "i", "-g", "--prefix", stage, "--no-fund", "--no-audit", "--ignore-scripts", tgz], { cwd, timeout: 300_000 });
@@ -230,7 +258,9 @@ export async function installInto(prefix, tgz, to, cwd) {
       if (v !== to) throw new Error(`installed version is ${v}`);
       await run(process.execPath, ["-e", "require('node-pty')"], { cwd: staged, timeout: 30_000 });
       swapInstall(staged, cur);
-    } finally { rmSync(stage, { recursive: true, force: true }); }
+      // Windows: npm's command files sit in the prefix and find the package by a relative path.
+      if (IS_WIN) for (const f of ["tsm", "tsm.cmd", "tsm.ps1"]) if (existsSync(join(stage, f))) copyFileSync(join(stage, f), join(prefix, f));
+    } finally { drop(stage); }
     // Again in its final place: links <prefix>/bin/tsm to the native CLI.
     await run(process.execPath, [join(cur, "scripts", "postinstall.mjs")], { cwd: cur, timeout: 300_000 });
   } finally { unlock(); }
