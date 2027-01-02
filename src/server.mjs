@@ -25,7 +25,7 @@ import * as UPDATE from "./update.mjs";
 import * as PLAT from "./platform.mjs";
 import { History, attachHistory } from "./history.mjs";
 import { loadEngine, createVT, engineName, engineStatus } from "./vt.mjs";
-import { SOCK, DIR as TSM_DIR, STATE_FILE, LOG_FILE, HOME, CONFIG_FILE, loadConfig, lineReader, keyBytes, logTo } from "./common.mjs";
+import { SOCK, DIR as TSM_DIR, STATE_FILE, LOG_FILE, HOME, CONFIG_FILE, loadConfig, lineReader, keyBytes, logTo, writeFileAtomic } from "./common.mjs";
 import * as index from "./index.mjs";
 import * as L from "./layout.mjs";
 import * as detect from "./detect.mjs";
