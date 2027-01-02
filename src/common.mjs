@@ -2,6 +2,8 @@
 import { mkdirSync, readFileSync, existsSync, writeFileSync, appendFileSync, statSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { release as osRelease } from "node:os";
+import { writeFileAtomic } from "./atomic.mjs";
+export { writeFileAtomic };
 import { HOME as PHOME, socketPath, userShell, IS_WIN } from "./platform.mjs";
 
 export const HOME = PHOME;
@@ -320,7 +322,7 @@ export function fuzzy(q, s) {
 // The same byte stream as the local socket, so client and CLI code is unchanged.
 export const MACHINES_FILE = join(DIR, "machines.json");
 export function loadMachines() { try { return JSON.parse(readFileSync(MACHINES_FILE, "utf8")); } catch { return {}; } }
-export function saveMachines(m) { mkdirSync(DIR, { recursive: true }); writeFileSync(MACHINES_FILE, JSON.stringify(m, null, 2) + "\n"); }
+export function saveMachines(m) { mkdirSync(DIR, { recursive: true }); writeFileAtomic(MACHINES_FILE, JSON.stringify(m, null, 2) + "\n"); }
 /**
  * The command line ssh runs on the machine. POSIX: a login shell, so tsm and node are
  * found in ~/.local/bin, Homebrew, nvm… Windows (machine saved with "os": "windows", or

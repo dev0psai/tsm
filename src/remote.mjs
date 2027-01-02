@@ -18,7 +18,8 @@
 // State (~/.tsm/remote.json, 0600): relay, hostId, hostSecret, phones {id: {name, key, added}}.
 
 import { randomBytes, createHash, createCipheriv, createDecipheriv, hkdfSync } from "node:crypto";
-import { readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
+import { writeFileAtomic } from "./atomic.mjs";
 import net from "node:net";
 import { join } from "node:path";
 import os from "node:os";
@@ -107,13 +108,15 @@ export const METHODS = ["hello", "sessions", "spaces", "folders", "profiles", "s
 export { AGENT_COMMANDS } from "./agents.mjs";
 import { AGENT_COMMANDS } from "./agents.mjs";
 
-export function makeRemote({ log, sock, dir, config: config0, getConfig, version, hostName: hostName0 }) {
+export function makeRemote({ log, sock, dir, config: config0, getConfig, version, hostName: hostName0, timing = {} }) {
   // The live config (getConfig): a relay set after the server started (tsm.config.set, an edited
   // config.json + tsm reload) is used without a restart. Before, the object from startup was kept,
   // so "tsm pair" kept saying "no relay configured" (a Windows machine, 2026-12-31).
   const cfg = () => (getConfig ? getConfig() : config0) || {};
   const hostNameOf = () => hostName0 || defaultHostName(cfg());
   const file = join(dir, "remote.json");
+  /** Where an unreadable remote.json was kept (null: fine or missing). */
+  let unreadable = null;
   let st = load();
   let ws = null, up = false, backoff = 1000, timer = null, stopped = false;
   /** phoneId -> Map(pane -> tsm stream socket) */
@@ -121,11 +124,25 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   const phonesOnline = new Set();
 
   function load() {
-    try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
+    let raw;
+    try { raw = readFileSync(file, "utf8"); } catch { return null; } // not there yet
+    if (!raw.trim()) return null;
+    try {
+      const v = JSON.parse(raw);
+      if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not a JSON object");
+      return v;
+    } catch (e) {
+      // Never replace it silently: it holds the host id, the host secret and every phone's key.
+      // A new identity would mean every phone has to pair again (stability run 2027-01-02).
+      const bad = `${file}.bad-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      try { writeFileSync(bad, raw, { mode: 0o600 }); unreadable = bad; } catch { }
+      log("remote: remote.json is unreadable (" + e.message + "); kept as", bad);
+      return null;
+    }
   }
   function save() {
-    writeFileSync(file, JSON.stringify(st, null, 2));
-    try { chmodSync(file, 0o600); } catch { }
+    if (unreadable) throw new Error(`remote.json was unreadable and is kept as ${unreadable}: restore it (your phones stay paired) or remove it to start over`);
+    writeFileAtomic(file, JSON.stringify(st, null, 2), 0o600);
   }
   const relayUrl = () => cfg().relay || st?.relay || "";
 
@@ -147,12 +164,52 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
     s.write(JSON.stringify({ id: 1, method, params }) + "\n");
   });
 
+  // ---- host → relay pacing
+  // The relay takes 20 messages a second per socket (burst 60) and drops the rest; a dropped
+  // reply, message_end or agent_end leaves the phone waiting (stability run 2027-01-02: at 40
+  // tokens/s the final text never arrived, at 200 the relay closed the host with 4029).
+  // So everything for a phone goes through one queue at 15 a second: text deltas waiting in it
+  // are merged, a tool's partial output keeps only its newest state, nothing else is dropped.
+  const RATE = 15, BURST = 30;
+  let tokens = BURST, refillAt = Date.now(), outQ = [], flushTimer = null, slowUntil = 0;
+  const rate = () => (Date.now() < slowUntil ? 5 : RATE);
+  const refill = () => { const now = Date.now(); tokens = Math.min(BURST, tokens + ((now - refillAt) / 1000) * rate()); refillAt = now; };
+  /** Few, never delayed (register, push, unregister, liveness); they still count against the budget. */
+  function control(msg) { refill(); tokens -= 1; ws.send(JSON.stringify(msg)); }
+
+  const textDelta = (o) => (o?.push === "event" && o.event?.type === "message_update" && o.event.assistantMessageEvent?.type === "text_delta" ? o.event.assistantMessageEvent : null);
+  const toolUpdate = (o) => (o?.push === "event" && o.event?.type === "tool_execution_update" && o.event.toolCallId ? o : null);
   function toPhone(phoneId, obj) {
     const ph = st?.phones?.[phoneId];
     if (!ph || !up) return;
-    const box = seal(unb64u(ph.key), obj);
-    if (box.length > MAX_BOX) return log("remote: box too big, dropped", obj.push || obj.id);
-    ws.send(JSON.stringify({ type: "to", phoneId, box }));
+    const d = textDelta(obj), t = toolUpdate(obj);
+    if (d || t) {
+      // Only the newest queued item of this pane can take the merge (its order stays; panes never mix).
+      for (let i = outQ.length - 1; i >= 0; i--) {
+        const q = outQ[i];
+        if (q.phoneId !== phoneId || q.obj.pane !== obj.pane) continue;
+        const qd = textDelta(q.obj);
+        if (d && qd) { qd.delta = (qd.delta ?? "") + (d.delta ?? ""); q.obj.seq = obj.seq; return; }
+        if (t && toolUpdate(q.obj) && q.obj.event.toolCallId === obj.event.toolCallId) { q.obj = obj; return; }
+        break;
+      }
+    }
+    outQ.push({ phoneId, obj });
+    flush();
+  }
+  function flush() {
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    if (!up || !ws) return;
+    while (outQ.length) {
+      refill();
+      if (tokens < 1) { flushTimer = setTimeout(flush, Math.max(5, Math.ceil((1 - tokens) / rate() * 1000))); flushTimer.unref?.(); return; }
+      const it = outQ.shift(); tokens -= 1;
+      const ph = st?.phones?.[it.phoneId];
+      if (!ph) continue;
+      const box = seal(unb64u(ph.key), it.obj);
+      if (box.length > MAX_BOX) { log("remote: box too big, dropped", it.obj.push || it.obj.id); continue; }
+      ws.send(JSON.stringify({ type: "to", phoneId: it.phoneId, box }));
+    }
   }
 
   // ---- requests from a phone
@@ -292,6 +349,54 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
     streams.delete(phoneId);
   }
 
+  // ---- liveness: a connection that dies without a close (Wi-Fi change, sleep, a NAT that forgot
+  // the mapping) is otherwise noticed only by the OS, after 15+ minutes (stability run 2027-01-02:
+  // tsm said "connected" for 16 minutes with every packet dropped). The relay answers a host's
+  // {type:"phones"} query, so ask every 20 s and expect an answer within 8 s.
+  const LIVE_EVERY = timing.liveEveryMs ?? 20_000, LIVE_TIMEOUT = timing.liveTimeoutMs ?? 8_000;
+  let liveAskedAt = 0, sendSeq = 0; // order of notes and questions on the wire
+  let liveTimer = null, liveDeadline = null, liveAnswers = false, liveMisses = 0, liveOff = false;
+  function liveStop() { if (liveTimer) { clearInterval(liveTimer); liveTimer = null; } if (liveDeadline) { clearTimeout(liveDeadline); liveDeadline = null; } }
+  function liveStart(sock2) {
+    liveStop();
+    if (liveOff) return;
+    const tick = () => {
+      if (ws !== sock2 || !up || liveDeadline) return;
+      liveDeadline = setTimeout(() => {
+        liveDeadline = null;
+        if (ws !== sock2 || !up) return;
+        if (!liveAnswers) {
+          // An older relay that never answers: three misses and the checks stop (the connection stays).
+          if (++liveMisses >= 3) { liveOff = true; liveStop(); log("remote: the relay does not answer liveness checks; they are off"); }
+          return;
+        }
+        log("remote: relay did not answer the liveness check");
+        for (const n of unproven.splice(0)) hold(n); // the phone shows one note per pane: a repeat replaces it
+        try { sock2.close(); } catch { }
+        down(sock2, "liveness check failed");
+      }, LIVE_TIMEOUT);
+      liveDeadline.unref?.();
+      liveAskedAt = ++sendSeq;
+      control({ type: "phones" });
+    };
+    tick(); // at once, so a relay that does answer is known to answer before anything can go wrong
+    liveTimer = setInterval(tick, LIVE_EVERY);
+    liveTimer.unref?.();
+  }
+
+  /** The relay connection sock2 is gone: clean up and come back after the backoff. */
+  function down(sock2, why) {
+    if (ws !== sock2) return;
+    if (up) log("remote: relay connection lost", why || "");
+    up = false; ws = null; liveStop();
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    outQ = []; // the phone re-syncs from its last seq when it reconnects
+    for (const id of [...streams.keys()]) closeAll(id);
+    if (stopped) return;
+    timer = setTimeout(connect, backoff); timer.unref?.();
+    backoff = Math.min(backoff * 2, 60_000);
+  }
+
   // ---- relay connection
   function connect() {
     if (stopped || !relayUrl() || !st?.hostId) return;
@@ -303,12 +408,15 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
     sock2.onmessage = (ev) => {
       let m; try { m = JSON.parse(String(ev.data)); } catch { return; }
       if (m.type === "ready") {
-        up = true; backoff = 1000;
+        up = true; backoff = 1000; tokens = BURST; refillAt = Date.now();
         log("remote: connected to relay", relayUrl(), `(${Object.keys(st.phones).length} phones)`);
         // Register every phone on each connect: a fresh relay deployment may not know it, and an entry
         // made before tsm 0.5.91 has only the key login (the relay keeps the phone's push token).
-        for (const [id, ph] of Object.entries(st.phones)) sock2.send(JSON.stringify(regMsg(id, ph)));
+        for (const [id, ph] of Object.entries(st.phones)) control(regMsg(id, ph));
         for (const p of m.phones || []) if (p.online) phonesOnline.add(p.phoneId);
+        liveStart(sock2);
+        // Notes made while the relay was down (see notify), newest hour only.
+        for (const n of heldNotes.splice(0)) if (Date.now() - n.held < 3600_000) sendNote(n);
       } else if (m.type === "from") {
         const ph = st.phones[m.phoneId];
         if (!ph) return;
@@ -324,7 +432,8 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
           seenRid.set(m.phoneId, seen);
           saveSeen();
           if (!ph.v2) {
-            ph.v2 = true; save();
+            ph.v2 = true;
+            try { save(); } catch (e) { log("remote:", e.message); }
             ws?.send(JSON.stringify(regMsg(m.phoneId, ph)));
             log("remote: phone", ph.name, "logs in with a derived token; its key login is withdrawn");
           }
@@ -333,21 +442,20 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
         handle(m.phoneId, req);
       } else if (m.type === "phone") {
         if (m.online) phonesOnline.add(m.phoneId); else { phonesOnline.delete(m.phoneId); closeAll(m.phoneId); }
-      } else if (m.type === "registered") pendingRegs.get(m.phoneId)?.(), pendingRegs.delete(m.phoneId);
+      } else if (m.type === "phones") {
+        // The answer to the liveness check, with the current phone list.
+        if (liveDeadline) { clearTimeout(liveDeadline); liveDeadline = null; }
+        liveAnswers = true; liveMisses = 0;
+        unproven = unproven.filter((n) => n.sentAt > liveAskedAt); // sent before the question: they arrived
+        for (const p of m.phones || []) { if (p.online) phonesOnline.add(p.phoneId); else phonesOnline.delete(p.phoneId); }
+      } else if (m.type === "slow-down") { slowUntil = Date.now() + 30_000; log("remote: the relay asked to slow down"); }
+      else if (m.type === "registered") pendingRegs.get(m.phoneId)?.(), pendingRegs.delete(m.phoneId);
       else if (m.type === "pushed") log("remote: push to", m.phoneId, "->", m.result);
-    };
-    const down = (why) => {
-      if (ws !== sock2) return;
-      if (up) log("remote: relay connection lost", why || "");
-      up = false; ws = null;
-      for (const id of [...streams.keys()]) closeAll(id);
-      if (stopped) return;
-      timer = setTimeout(connect, backoff); timer.unref?.();
-      backoff = Math.min(backoff * 2, 60_000);
     };
     sock2.onclose = (e) => {
       if (e.code === 4003) { log("remote: relay refused this host (wrong secret); not retrying"); stopped = true; }
-      down(`${e.code} ${e.reason || ""}`);
+      if (e.code === 4029) backoff = Math.max(backoff, 30_000); // rate limit: do not come straight back
+      down(sock2, `${e.code} ${e.reason || ""}`);
     };
     sock2.onerror = () => { };
   }
@@ -374,12 +482,21 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
     if (seenTimer) return;
     seenTimer = setTimeout(() => {
       seenTimer = null;
-      try { writeFileSync(seenFile, JSON.stringify(Object.fromEntries([...seenRid].map(([id, m]) => [id, [...m]])))); chmodSync(seenFile, 0o600); } catch { }
+      try { writeFileAtomic(seenFile, JSON.stringify(Object.fromEntries([...seenRid].map(([id, m]) => [id, [...m]]))), 0o600); } catch { }
     }, 1000);
     seenTimer.unref?.();
   };
   /** New phone: a key, registered with the relay; returns the QR payload. */
   async function pair(name = "phone") {
+    if (unreadable) {
+      // Restored or removed by hand since: take it as it is now, without a server restart.
+      const was = unreadable; unreadable = null; st = load();
+      if (unreadable) {
+        try { unlinkSync(unreadable); } catch { } // the same broken file: one copy is enough
+        unreadable = was;
+        throw new Error(`remote.json was unreadable and is kept as ${was}: restore it from a backup (your phones stay paired) or remove remote.json to start over with a new pairing`);
+      }
+    }
     ensureIdentity();
     if (!relayUrl()) throw new Error('no relay configured: set "relay" in config.json (e.g. "https://ta-relay.<you>.workers.dev")');
     if (!up) { connect(); for (let i = 0; i < 50 && !up; i++) await new Promise((r) => setTimeout(r, 200)); }
@@ -390,7 +507,7 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
       t.unref?.();
       pendingRegs.set(phoneId, () => { clearTimeout(t); resolve(); });
       // A new pairing gets no key login at all: only an app 0.8.21+ can use it.
-      ws.send(JSON.stringify({ type: "register", phoneId, authHash: authHash(key), name }));
+      control({ type: "register", phoneId, authHash: authHash(key), name });
     });
     st.phones[phoneId] = { name, key: b64u(key), added: new Date().toISOString(), v2: true };
     save();
@@ -401,7 +518,7 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   function unpair(phoneId) {
     if (!st?.phones?.[phoneId]) throw new Error(`no phone ${phoneId}`);
     delete st.phones[phoneId]; save(); closeAll(phoneId);
-    if (up) ws.send(JSON.stringify({ type: "unregister", phoneId }));
+    if (up) control({ type: "unregister", phoneId });
     return { ok: true };
   }
 
@@ -410,17 +527,38 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
    * that is connected (the app shows it as a notification). Phones that are offline
    * get it from FCM when that is configured (config "fcm").
    */
+  /** Notes made while the relay was down, newest per pane and kind. */
+  const heldNotes = [];
+  /** Notes sent since the relay last answered: written into a dead connection, they are sent again. */
+  let unproven = [];
+  function hold(n) {
+    const i = heldNotes.findIndex((x) => x.pane === n.pane && x.kind === n.kind);
+    if (i >= 0) heldNotes[i] = n; else heldNotes.push(n);
+    if (heldNotes.length > 50) heldNotes.shift();
+  }
   function notify(n) {
-    if (!up || !st?.phones) return 0;
+    if (!st?.phones) return 0;
+    if (!up) {
+      // A note sent now would be lost. Keep it and send it when the connection is back
+      // (stability run 2027-01-02: a turn that ended during a 20 s outage never reached the phone).
+      hold({ ...n, held: Date.now() });
+      return 0;
+    }
+    return sendNote(n);
+  }
+  function sendNote(n) {
     let sent = 0;
-    const note = { push: "notify", ...n, host: hostNameOf(), at: Date.now() };
+    const { held, sentAt: _s, ...rest } = n;
+    unproven.push({ ...rest, held: held ?? Date.now(), sentAt: ++sendSeq });
+    if (unproven.length > 50) unproven.shift();
+    const note = { push: "notify", ...rest, host: hostNameOf(), at: Date.now() };
     for (const [id, ph] of Object.entries(st.phones)) {
       if (phonesOnline.has(id)) { toPhone(id, note); sent++; continue; }
       // Not connected (Android killed the app): the relay wakes it through FCM. The box is
       // sealed with this phone's key; Google carries ciphertext. Trimmed to fit FCM's 4 KB.
       const small = { ...note, msg: note.msg ? String(note.msg).slice(0, 300) : null };
       const box = seal(unb64u(ph.key), small);
-      if (box.length <= 3000) { ws.send(JSON.stringify({ type: "push", phoneId: id, box })); sent++; }
+      if (box.length <= 3000) { control({ type: "push", phoneId: id, box }); sent++; }
     }
     return sent;
   }
@@ -433,6 +571,12 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   function start(again) { if (again) stopped = false; if (st?.hostId && relayUrl() && !ws) connect(); }
   /** The config changed (tsm.config.set, tsm reload): connect when a relay was just set. */
   function reconfigure() { if (!stopped && st?.hostId && relayUrl() && !ws) connect(); }
-  function stop() { stopped = true; clearTimeout(timer); try { ws?.close(); } catch { } for (const id of [...streams.keys()]) closeAll(id); }
+  function stop() {
+    stopped = true; clearTimeout(timer); liveStop();
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    outQ = [];
+    try { ws?.close(); } catch { }
+    for (const id of [...streams.keys()]) closeAll(id);
+  }
   return { start, stop, pair, unpair, status, notify, reconfigure };
 }
