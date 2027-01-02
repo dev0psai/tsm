@@ -184,8 +184,8 @@ function npmFor(prefix) {
  * run 2027-01-02). Returns the release function; throws when a live process holds the lock.
  * A lock whose process is gone, or older than 30 min (its pid may be reused), is taken over.
  */
-export function lockPrefix(prefix) {
-  const f = join(prefix, "lib", "node_modules", ".tsm-update.lock");
+export function lockPrefix(prefix, win = IS_WIN) {
+  const f = join(dirname(pkgDirOf(prefix, win)), ".tsm-update.lock");
   for (let i = 0; i < 2; i++) {
     try {
       writeFileSync(f, String(process.pid), { flag: "wx" });
@@ -216,10 +216,10 @@ export function swapInstall(staged, cur) {
  * two renames. npm used to replace the live folder first and add the dependencies after: an update
  * killed in between left a tsm that could not start and called itself up to date.
  */
-async function installInto(prefix, tgz, to, cwd) {
+export async function installInto(prefix, tgz, to, cwd) {
   const unlock = lockPrefix(prefix);
   try {
-    const mods = join(prefix, "lib", "node_modules"), npm = npmFor(prefix), cur = pkgDirOf(prefix);
+    const cur = pkgDirOf(prefix), mods = dirname(cur), npm = npmFor(prefix);
     for (const f of readdirSync(mods)) if (/^\.tsm-(staging|old)-/.test(f)) rmSync(join(mods, f), { recursive: true, force: true });
     const stage = join(mods, `.tsm-staging-${process.pid}`), staged = pkgDirOf(stage);
     try {

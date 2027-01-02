@@ -115,8 +115,8 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   const cfg = () => (getConfig ? getConfig() : config0) || {};
   const hostNameOf = () => hostName0 || defaultHostName(cfg());
   const file = join(dir, "remote.json");
-  /** Where an unreadable remote.json was kept (null: fine or missing). */
-  let unreadable = null;
+  /** Where an unreadable remote.json was kept (null: fine or missing), and what was wrong with it. */
+  let unreadable = null, unreadableWhy = "";
   let st = load();
   let ws = null, up = false, backoff = 1000, timer = null, stopped = false;
   /** phoneId -> Map(pane -> tsm stream socket) */
@@ -124,10 +124,10 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   const phonesOnline = new Set();
 
   function load() {
-    let raw;
-    try { raw = readFileSync(file, "utf8"); } catch { return null; } // not there yet
-    if (!raw.trim()) return null;
+    let raw = null;
     try {
+      try { raw = readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } // not there yet
+      if (!raw.trim()) throw new Error("empty file"); // a torn write often leaves length 0
       const v = JSON.parse(raw);
       if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not a JSON object");
       return v;
@@ -136,9 +136,9 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
       // A new identity would mean every phone has to pair again (stability run 2027-01-02).
       // Blocked first, whether or not the copy works; an existing copy of it is enough and never removed.
       if (unreadable) return null;
-      unreadable = file;
+      unreadable = file; unreadableWhy = e.message;
       const bad = `${file}.bad-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-      try { writeFileSync(bad, raw, { mode: 0o600, flag: "wx" }); unreadable = bad; } catch { }
+      if (raw?.trim()) try { writeFileSync(bad, raw, { mode: 0o600, flag: "wx" }); unreadable = bad; } catch { }
       log("remote: remote.json is unreadable (" + e.message + "); kept as", unreadable);
       return null;
     }
@@ -182,7 +182,8 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
 
   const textDelta = (o) => (o?.push === "event" && o.event?.type === "message_update" && o.event.assistantMessageEvent?.type === "text_delta" ? o.event.assistantMessageEvent : null);
   const toolUpdate = (o) => (o?.push === "event" && o.event?.type === "tool_execution_update" && o.event.toolCallId ? o : null);
-  function toPhone(phoneId, obj) {
+  /** `note`: the unproven entry this box belongs to (see sendNote). */
+  function toPhone(phoneId, obj, note) {
     const ph = st?.phones?.[phoneId];
     if (!ph || !up) return;
     const d = textDelta(obj), t = toolUpdate(obj);
@@ -197,7 +198,8 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
         break;
       }
     }
-    outQ.push({ phoneId, obj });
+    if (note) note.left++;
+    outQ.push({ phoneId, obj, note });
     flush();
   }
   function flush() {
@@ -207,6 +209,7 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
       refill();
       if (tokens < 1) { flushTimer = setTimeout(flush, Math.max(5, Math.ceil((1 - tokens) / rate() * 1000))); flushTimer.unref?.(); return; }
       const it = outQ.shift(); tokens -= 1;
+      if (it.note) { it.note.left--; it.note.sentAt = ++sendSeq; proveSoon(); }
       const ph = st?.phones?.[it.phoneId];
       if (!ph) continue;
       const box = seal(unb64u(ph.key), it.obj);
@@ -359,7 +362,16 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   const LIVE_EVERY = timing.liveEveryMs ?? 20_000, LIVE_TIMEOUT = timing.liveTimeoutMs ?? 8_000;
   let liveAskedAt = 0, sendSeq = 0; // order of notes and questions on the wire
   let liveTimer = null, liveDeadline = null, liveAnswers = false, liveMisses = 0, liveOff = false;
-  function liveStop() { if (liveTimer) { clearInterval(liveTimer); liveTimer = null; } if (liveDeadline) { clearTimeout(liveDeadline); liveDeadline = null; } }
+  // Ask shortly after a note too: its answer proves the note arrived, so a connection that closes
+  // later does not send it a second time.
+  const PROVE_AFTER = timing.proveAfterMs ?? 300;
+  let proveTimer = null, liveTick = null;
+  function proveSoon() {
+    if (proveTimer || liveOff || !liveAnswers) return;
+    proveTimer = setTimeout(() => { proveTimer = null; liveTick?.(); }, PROVE_AFTER);
+    proveTimer.unref?.();
+  }
+  function liveStop() { liveTick = null; if (proveTimer) { clearTimeout(proveTimer); proveTimer = null; } if (liveTimer) { clearInterval(liveTimer); liveTimer = null; } if (liveDeadline) { clearTimeout(liveDeadline); liveDeadline = null; } }
   function liveStart(sock2) {
     liveStop();
     if (liveOff) return;
@@ -374,7 +386,6 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
           return;
         }
         log("remote: relay did not answer the liveness check");
-        for (const n of unproven.splice(0)) hold(n); // the phone shows one note per pane: a repeat replaces it
         try { sock2.close(); } catch { }
         down(sock2, "liveness check failed");
       }, LIVE_TIMEOUT);
@@ -382,6 +393,7 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
       liveAskedAt = ++sendSeq;
       control({ type: "phones" });
     };
+    liveTick = tick;
     tick(); // at once, so a relay that does answer is known to answer before anything can go wrong
     liveTimer = setInterval(tick, LIVE_EVERY);
     liveTimer.unref?.();
@@ -394,6 +406,11 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
     up = false; ws = null; liveStop();
     if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
     outQ = []; // the phone re-syncs from its last seq when it reconnects
+    // Notes still queued, or written but not known to have arrived: sent again on the next connection.
+    // A relay that never answers proves nothing, so there only the queued ones (else each reconnect
+    // would repeat the last hour's notes).
+    for (const n of unproven.splice(0)) if (n.left > 0 || liveAnswers) hold(n);
+    phonesOnline.clear(); // the next "ready" says who is there; a phone that left meanwhile gets a push
     for (const id of [...streams.keys()]) closeAll(id);
     if (stopped) return;
     timer = setTimeout(connect, backoff); timer.unref?.();
@@ -449,7 +466,8 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
         // The answer to the liveness check, with the current phone list.
         if (liveDeadline) { clearTimeout(liveDeadline); liveDeadline = null; }
         liveAnswers = true; liveMisses = 0;
-        unproven = unproven.filter((n) => n.sentAt > liveAskedAt); // sent before the question: they arrived
+        unproven = unproven.filter((n) => n.left > 0 || n.sentAt > liveAskedAt); // written before the question: they arrived
+        if (unproven.some((n) => n.left === 0)) proveSoon();
         for (const p of m.phones || []) { if (p.online) phonesOnline.add(p.phoneId); else phonesOnline.delete(p.phoneId); }
       } else if (m.type === "slow-down") { slowUntil = Date.now() + 30_000; log("remote: the relay asked to slow down"); }
       else if (m.type === "registered") pendingRegs.get(m.phoneId)?.(), pendingRegs.delete(m.phoneId);
@@ -494,10 +512,10 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
     if (unreadable) {
       // Restored or removed by hand since: take it as it is now, without a server restart.
       st = load();
-      let empty = false; try { empty = !readFileSync(file, "utf8").trim(); } catch { empty = true; }
-      if (st || empty) unreadable = null;
+      let gone = false; try { readFileSync(file); } catch (e) { gone = e.code === "ENOENT"; }
+      if (st || gone) unreadable = null;
       else {
-        throw new Error(`remote.json was unreadable and is kept as ${unreadable}: restore it from a backup (your phones stay paired) or remove remote.json to start over with a new pairing`);
+        throw new Error(`remote.json was unreadable and is kept as ${unreadable} (${unreadableWhy}): restore it from a backup (your phones stay paired) or remove remote.json to start over with a new pairing`);
       }
     }
     ensureIdentity();
@@ -552,17 +570,18 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   }
   function sendNote(n) {
     let sent = 0;
-    const { held, sentAt: _s, ...rest } = n;
-    unproven.push({ ...rest, held: held ?? Date.now(), sentAt: ++sendSeq });
+    const { held, sentAt: _s, left: _l, ...rest } = n;
+    const u = { ...rest, held: held ?? Date.now(), sentAt: 0, left: 0 }; // left: boxes still in the queue
+    unproven.push(u);
     if (unproven.length > 50) unproven.shift();
     const note = { push: "notify", ...rest, host: hostNameOf(), at: Date.now() };
     for (const [id, ph] of Object.entries(st.phones)) {
-      if (phonesOnline.has(id)) { toPhone(id, note); sent++; continue; }
+      if (phonesOnline.has(id)) { toPhone(id, note, u); sent++; continue; }
       // Not connected (Android killed the app): the relay wakes it through FCM. The box is
       // sealed with this phone's key; Google carries ciphertext. Trimmed to fit FCM's 4 KB.
       const small = { ...note, msg: note.msg ? String(note.msg).slice(0, 300) : null };
       const box = seal(unb64u(ph.key), small);
-      if (box.length <= 3000) { control({ type: "push", phoneId: id, box }); sent++; }
+      if (box.length <= 3000) { control({ type: "push", phoneId: id, box }); u.sentAt = ++sendSeq; proveSoon(); sent++; }
     }
     return sent;
   }

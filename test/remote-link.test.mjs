@@ -205,3 +205,81 @@ test("atomic write: a file is replaced in one step, keeps its permissions, leave
   assert.equal(readFileSync(join(dir, "b.json"), "utf8"), "x");
   assert.deepEqual(readdirSync(dir).sort(), ["a.json", "b.json"]);
 });
+
+// From p249's review of PR #1.
+const noUnix = { timeout: 30000, skip: process.platform === "win32" && "unix socket test" };
+test("remote link: a note written just before the connection closes normally is sent again", noUnix, async () => {
+  const R = await relay(), T = await tsmSocket(), dir = fresh();
+  seed(dir, R.url);
+  const { r } = remoteFor(dir, R, T);
+  try {
+    r.start();
+    assert.ok(await until(() => r.status().connected));
+    const ph = await phoneFor(r, R), rx = R.state.rx.get(ph.phoneId);
+    R.state.rx.delete(ph.phoneId); // packets lost
+    r.notify({ kind: "message", pane: "p1", space: "one", from: "x", msg: "lost?" });
+    await sleep(100);
+    R.state.host.conn.socket.destroy();
+    assert.ok(await until(() => !r.status().connected));
+    R.state.rx.set(ph.phoneId, rx);
+    assert.ok(await until(() => ph.got.some((x) => x.msg === "lost?")), "arrives after the reconnect");
+  } finally { r.stop(); T.close(); R.close(); }
+});
+
+test("remote link: a note still waiting in the pacing queue survives a close; an answered check does not count it as sent", noUnix, async () => {
+  const R = await relay(), T = await tsmSocket(), dir = fresh();
+  seed(dir, R.url);
+  const { r } = remoteFor(dir, R, T, { liveEveryMs: 50 });
+  try {
+    r.start();
+    assert.ok(await until(() => r.status().connected));
+    const ph = await phoneFor(r, R);
+    ph.ask("s1", "stream", { pane: "p1" });
+    assert.ok(await until(() => ph.got.some((x) => x.id === "s1")));
+    for (let i = 0; i < 80; i++) T.emit("p1", { type: "event", seq: i, event: { type: "tool_execution_start", toolCallId: "c" + i } });
+    await sleep(100);
+    r.notify({ kind: "message", pane: "p1", space: "one", from: "x", msg: "queued?" });
+    const answers = R.state.answers;
+    assert.ok(await until(() => R.state.answers >= answers + 2), "checks are answered while it waits");
+    assert.ok(!ph.got.some((x) => x.msg === "queued?"), "still in the queue");
+    R.state.host.conn.socket.destroy();
+    assert.ok(await until(() => !r.status().connected));
+    assert.ok(await until(() => ph.got.some((x) => x.msg === "queued?")), "arrives after the reconnect");
+  } finally { r.stop(); T.close(); R.close(); }
+});
+
+test("remote link: a note that arrived is not repeated by a later reconnect; a phone that left meanwhile gets a push", noUnix, async () => {
+  const R = await relay(), T = await tsmSocket(), dir = fresh();
+  seed(dir, R.url);
+  const { r } = remoteFor(dir, R, T, { proveAfterMs: 50 });
+  try {
+    r.start();
+    assert.ok(await until(() => r.status().connected));
+    const ph = await phoneFor(r, R), answers = R.state.answers;
+    r.notify({ kind: "message", pane: "p1", space: "one", from: "x", msg: "once" });
+    assert.ok(await until(() => ph.got.some((x) => x.msg === "once") && R.state.answers > answers), "arrived and proven");
+    await sleep(100);
+    R.state.online.delete(ph.phoneId);
+    R.state.host.conn.socket.destroy();
+    assert.ok(await until(() => !r.status().connected));
+    assert.ok(await until(() => r.status().connected));
+    await sleep(300);
+    assert.equal(ph.got.filter((x) => x.msg === "once").length, 1);
+    assert.equal(r.status().phones.some((p) => p.online), false, "not taken for online any more");
+  } finally { r.stop(); T.close(); R.close(); }
+});
+
+for (const [name, prep] of [
+  ["an empty remote.json", (f) => writeFileSync(f, "")],
+  ["a remote.json that may not be read", (f) => { writeFileSync(f, JSON.stringify({ hostId: "OLD", hostSecret: "s", phones: {} })); chmodSync(f, 0); }],
+]) test(`remote link: ${name} is refused, not replaced by a new identity`, { ...noUnix, skip: noUnix.skip || (process.getuid?.() === 0 && "root reads everything") }, async () => {
+  const R = await relay(), T = await tsmSocket(), dir = fresh(), f = join(dir, "remote.json");
+  prep(f);
+  const size = statSync(f).size, { r, logs } = remoteFor(dir, R, T);
+  try {
+    await assert.rejects(r.pair("p"), /unreadable/);
+    assert.equal(r.status().hostId, null);
+    assert.equal(statSync(f).size, size, "untouched");
+    assert.ok(logs.some((l) => /unreadable/.test(l)));
+  } finally { r.stop(); T.close(); R.close(); }
+});
