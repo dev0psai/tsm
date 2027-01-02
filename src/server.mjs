@@ -11,7 +11,7 @@
 // OSC 7577 (MAC-checked with a per-pane token) parsed off the pane output.
 import net from "node:net";
 import { hostname as osHostname } from "node:os";
-import { existsSync, unlinkSync, readFileSync, writeFileSync, renameSync, appendFileSync, realpathSync, readdirSync as require_readdir, mkdirSync, statSync, openSync, readSync, closeSync, copyFileSync } from "node:fs";
+import { existsSync, unlinkSync, readFileSync, writeFileSync, renameSync, appendFileSync, realpathSync, readdirSync as require_readdir, mkdirSync, statSync, openSync, readSync, closeSync, copyFileSync, fsyncSync } from "node:fs";
 import { AdoptedPty } from "./adopted.mjs";
 import { randomBytes, createHash } from "node:crypto";
 import { spawn as spawnChild, execFileSync, spawnSync as spawnSyncChild } from "node:child_process";
@@ -25,7 +25,7 @@ import * as UPDATE from "./update.mjs";
 import * as PLAT from "./platform.mjs";
 import { History, attachHistory } from "./history.mjs";
 import { loadEngine, createVT, engineName, engineStatus } from "./vt.mjs";
-import { SOCK, DIR as TSM_DIR, STATE_FILE, LOG_FILE, HOME, CONFIG_FILE, loadConfig, lineReader, keyBytes, logTo } from "./common.mjs";
+import { SOCK, DIR as TSM_DIR, STATE_FILE, LOG_FILE, HOME, CONFIG_FILE, loadConfig, lineReader, keyBytes, logTo, writeFileAtomic } from "./common.mjs";
 import * as index from "./index.mjs";
 import * as L from "./layout.mjs";
 import * as detect from "./detect.mjs";
@@ -540,7 +540,7 @@ function setSoundCfg(patch) {
   let o = {};
   try { o = JSON.parse(readFileSync(SOUND_FILE, "utf8")); } catch { }
   o = { ...o, ...patch, agents: { ...(o.agents || {}), ...(patch.agents || {}) } };
-  writeFileSync(SOUND_FILE, JSON.stringify(o, null, 1));
+  writeFileAtomic(SOUND_FILE, JSON.stringify(o, null, 1));
   return soundCfg();
 }
 // macOS names (Glass, Funk…) have Windows stand-ins in C:\Windows\Media.
@@ -2589,8 +2589,10 @@ function save() {
     id: p.id, ws: p.ws, name: p.name, cwd: p.cwd, profile: p.profile, argv: p.argv, env: p.env, labels: p.labels && Object.keys(p.labels).length ? p.labels : undefined,
     tab: p.tab, resumeArgv: p.resumeArgv, sessionPath: p.sessionPath, created: p.created, released: !!p.released, lazy: !!p.lazy, agent: p.agent,
   })) };
+  // Temp file, fsync, rename: a power cut leaves the previous state, never half of one.
   const tmp = STATE_FILE + ".tmp";
-  writeFileSync(tmp, JSON.stringify(data, null, 1));
+  const fd = openSync(tmp, "w");
+  try { writeFileSync(fd, JSON.stringify(data, null, 1)); fsyncSync(fd); } finally { closeSync(fd); }
   renameSync(tmp, STATE_FILE);
 }
 
@@ -2712,6 +2714,8 @@ async function handoffInner(opts = {}) {
       sessionPath: p.sessionPath, sessionId: p.sessionId, isShell: !!p.isShell, activity: p.activity, changed: p.changed, cwd: p.cwd, meta: p.meta || null, activityMsg: p.activityMsg || "", inbox: p.inbox || [] })),
   };
   save();
+  // Who is doing this handoff (PLAT.handoffPending): written before meta.json, so that never stands alone.
+  writeFileSync(join(dir, "owner"), String(process.pid));
   writeFileSync(join(dir, "meta.json"), JSON.stringify(meta));
   // Stop reading: from here the new server owns the output.
   for (const p of live) { try { p.pty._socket?.pause(); p.pty._socket?.removeAllListeners("data"); p.pty._rs?.pause(); p.pty._rs?.removeAllListeners("data"); } catch { } }
@@ -2733,6 +2737,7 @@ async function handoffInner(opts = {}) {
     stdio: ["ignore", out, out, ...fds],
   });
   child.unref();
+  if (child.pid) writeFileSync(join(dir, "owner"), `${process.pid} ${child.pid}`);
   log("handoff: started", child.pid, "with", fds.length, "panes");
   void fork;
   // Our clients: tell them to reconnect, then go.

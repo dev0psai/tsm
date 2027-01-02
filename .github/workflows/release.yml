@@ -107,16 +107,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - run: |
-          set -euo pipefail
-          cargo build --release --manifest-path native/Cargo.toml
-          mkdir -p dist
-          cp native/target/release/tsm dist/tsm-linux-x64
+      # Linux: glibc 2.28, checked (the same script runs in CI).
+      - run: bash scripts/native-linux.sh
       # macOS binaries, cross-built here with zig as the linker: the CLI links only libSystem,
       # so no Apple SDK is needed. brew installs them as they are (no Rust on the Mac).
       - name: macOS (cargo-zigbuild)
         run: |
           set -euo pipefail
+          mkdir -p dist
           Z=0.13.0
           if [ ! -x "$RUNNER_TEMP/zig/zig" ]; then mkdir -p "$RUNNER_TEMP/zig"; curl -sSL "https://ziglang.org/download/$Z/zig-linux-x86_64-$Z.tar.xz" | tar -xJ -C "$RUNNER_TEMP/zig" --strip-components=1; fi
           export PATH="$RUNNER_TEMP/zig:$PATH"
@@ -124,6 +122,7 @@ jobs:
           for t in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo zigbuild --release --target "$t" --manifest-path native/Cargo.toml
           done
+          cp native/target/x86_64-unknown-linux-gnu/release/tsm dist/tsm-linux-x64
           cp native/target/aarch64-apple-darwin/release/tsm dist/tsm-darwin-arm64
           cp native/target/x86_64-apple-darwin/release/tsm dist/tsm-darwin-x64
           file dist/* 

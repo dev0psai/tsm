@@ -14,7 +14,7 @@ import { createHash as createHashT } from "node:crypto";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // Throwaway dirs made by THIS process (mkdtempSync below is wrapped): removed at the end,
-// unless a server is still running in one. 27 per run were left behind (7,755 dirs, 6.2 GB by 2026-12-25).
+// after stopping a server a failed test left running in one. 27 per run were left behind (7,755 dirs, 6.2 GB by 2026-12-25).
 // Only our own: a second test run sharing /tmp (the ci and release jobs on one runner)
 // lost its dir mid-test when this matched every new "tsm-*" folder.
 const madeDirs = [];
@@ -70,10 +70,14 @@ before(() => {
 after(() => {
   if (process.env.TSM_KEEP_TEST_DIR) return;
   for (const d of madeDirs) {
+    if (d === dir) continue; // the shared one: the next after()
     try {
       if (!existsSyncFs(d)) continue;
-      const sock = ["s.sock", "tsm.sock"].map((f) => join(d, f)).find((f) => existsSyncFs(f));
-      if (sock && spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), "status"], { env: { ...env, TSM_DIR: d, TSM_SOCKET: sock, TSM_PANE: "" }, encoding: "utf8", timeout: 5000 }).stdout?.includes("running pid")) continue;
+      // The instance's folder is the throwaway dir or one inside it (e.g. tsm-reexec-*/state).
+      for (const t of [d, ...readdirSync(d, { withFileTypes: true }).filter((x) => x.isDirectory()).map((x) => join(d, x.name))]) {
+        const sock = ["s.sock", "tsm.sock"].map((f) => join(t, f)).find((f) => existsSyncFs(f));
+        if (sock) spawnSync(process.execPath, [join(root, "bin/tsm.mjs"), "stop"], { env: { ...env, TSM_DIR: t, TSM_SOCKET: sock, TSM_PANE: "" }, timeout: 10000 });
+      }
       rmSync(d, { recursive: true, force: true });
     } catch { }
   }
@@ -1650,7 +1654,7 @@ test("handoff with newer client code installed: the window reloads itself into i
   const T = join(W, "state");
   mkdirSync(T, { recursive: true });
   writeFileSync(join(T, "c.json"), JSON.stringify({ autoStart: false, git: false }));
-  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "c.json"), TSM_PANE: "" };
+  const e = { ...env, TSM_DIR: T, TSM_SOCKET: join(T, "s.sock"), TSM_CONFIG: join(T, "c.json"), TSM_PANE: "", TSM_NO_CLIENT_RELOAD: "" }; // the reload is what this tests, whatever the caller set
   const cli = join(W, "bin/tsm.mjs");
   const a = spawnSync(process.execPath, [cli, "new", "-d", "-C", T, "--", "sh", "-c", "echo REEXEC-PANE; sleep 100000"], { env: e, encoding: "utf8" }).stdout.trim();
   const bump = `node -e 'const fs=require("fs");const p=${JSON.stringify(pj)};const j=JSON.parse(fs.readFileSync(p,"utf8"));j.version="99.0.0";fs.writeFileSync(p,JSON.stringify(j))'`;

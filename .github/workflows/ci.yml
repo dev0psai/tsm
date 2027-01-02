@@ -81,6 +81,8 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: node test/windows-smoke.mjs
+      # The npm layout differs on Windows (no lib folder): the update steps, for real.
+      - run: node --test test/update-install.test.mjs
 
   # The native fast CLI (native/, Rust): build it, then run its drift test
   # (native ls/get/capture must match the Node CLI's output).
@@ -94,7 +96,9 @@ jobs:
           node-version: 24
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --manifest-path native/Cargo.toml
+      # The release's own build; the drift test looks for the binary in target/release.
+      - run: bash scripts/native-linux.sh
+      - run: mkdir -p native/target/release && cp native/target/x86_64-unknown-linux-gnu/release/tsm native/target/release/tsm
       - run: npm ci --no-audit --no-fund
       - run: node --test --test-name-pattern 'native CLI' test/basic.test.mjs
 

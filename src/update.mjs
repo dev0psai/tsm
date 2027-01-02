@@ -15,7 +15,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { IS_WIN, modPath, exeNames } from "./platform.mjs";
@@ -180,6 +180,63 @@ function npmFor(prefix) {
 }
 
 /**
+ * One update per prefix at a time: two npm runs in the same folder break each other (stability
+ * run 2027-01-02). Returns the release function; throws when a live process holds the lock.
+ * A lock whose process is gone, or older than 30 min (its pid may be reused), is taken over.
+ */
+export function lockPrefix(prefix, win = IS_WIN) {
+  const f = join(dirname(pkgDirOf(prefix, win)), ".tsm-update.lock");
+  for (let i = 0; i < 2; i++) {
+    try {
+      writeFileSync(f, String(process.pid), { flag: "wx" });
+      return () => rmSync(f, { force: true });
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      let pid = 0, age = 0, live = false;
+      try { pid = Number(readFileSync(f, "utf8")); age = Date.now() - statSync(f).mtimeMs; } catch { }
+      if (pid > 0) try { process.kill(pid, 0); live = true; } catch (x) { live = x.code === "EPERM"; }
+      // No pid yet: another update created the file this instant.
+      if (age < (pid ? 1800_000 : 5000) && (live || !pid)) break;
+      rmSync(f, { force: true });
+    }
+  }
+  throw new Error("another tsm update is running; try again when it is done");
+}
+/** Put a finished install in place of the current one; the current one comes back if that fails. */
+export function swapInstall(staged, cur) {
+  const old = join(dirname(cur), `.tsm-old-${process.pid}`);
+  rmSync(old, { recursive: true, force: true });
+  const had = existsSync(cur);
+  if (had) renameSync(cur, old);
+  try { renameSync(staged, cur); } catch (e) { if (had) renameSync(old, cur); throw e; }
+  try { rmSync(old, { recursive: true, force: true }); } catch { } // the next update removes it
+}
+/**
+ * Install the tarball next to the current install, complete and checked, then swap it in with
+ * two renames. npm used to replace the live folder first and add the dependencies after: an update
+ * killed in between left a tsm that could not start and called itself up to date.
+ */
+export async function installInto(prefix, tgz, to, cwd) {
+  const unlock = lockPrefix(prefix);
+  try {
+    const cur = pkgDirOf(prefix), mods = dirname(cur), npm = npmFor(prefix);
+    for (const f of readdirSync(mods)) if (/^\.tsm-(staging|old)-/.test(f)) rmSync(join(mods, f), { recursive: true, force: true });
+    const stage = join(mods, `.tsm-staging-${process.pid}`), staged = pkgDirOf(stage);
+    try {
+      // No dependency runs code at install time; tsm's own postinstall runs after they are pinned.
+      await run(npm.cmd, [...npm.args, "i", "-g", "--prefix", stage, "--no-fund", "--no-audit", "--ignore-scripts", tgz], { cwd, timeout: 300_000 });
+      await pinDependencies(npm, staged);
+      const v = JSON.parse(readFileSync(join(staged, "package.json"), "utf8")).version;
+      if (v !== to) throw new Error(`installed version is ${v}`);
+      await run(process.execPath, ["-e", "require('node-pty')"], { cwd: staged, timeout: 30_000 });
+      swapInstall(staged, cur);
+    } finally { rmSync(stage, { recursive: true, force: true }); }
+    // Again in its final place: links <prefix>/bin/tsm to the native CLI.
+    await run(process.execPath, [join(cur, "scripts", "postinstall.mjs")], { cwd: cur, timeout: 300_000 });
+  } finally { unlock(); }
+}
+
+/**
  * Install the latest release into every npm install of tsm (force: reinstall
  * the current one). Returns undefined when up to date; throws when it cannot.
  */
@@ -213,14 +270,8 @@ export async function selfUpdate(current = VERSION, o = {}) {
     }
     for (const prefix of targets) {
       log(`installing into ${prefix}…`);
-      const npm = npmFor(prefix);
       try {
-        // No dependency runs code at install time; tsm's own postinstall (spawn-helper +x, the
-        // native CLI link) runs after the dependencies are pinned.
-        await run(npm.cmd, [...npm.args, "i", "-g", "--prefix", prefix, "--no-fund", "--no-audit", "--ignore-scripts", tgz], { cwd: dir, timeout: 300_000 });
-        await pinDependencies(npm, pkgDirOf(prefix));
-        const v = JSON.parse(readFileSync(join(pkgDirOf(prefix), "package.json"), "utf8")).version;
-        if (v !== to) throw new Error(`installed version is ${v}`);
+        await installInto(prefix, tgz, to, dir);
         result.installed.push(prefix);
       } catch (e) { result.failed[prefix] = e.message; }
     }

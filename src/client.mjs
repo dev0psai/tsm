@@ -6,7 +6,7 @@ import net from "node:net";
 import { createVT, loadEngine, sgrOf as vtSgr, setRgbWriter } from "./vt.mjs";
 import { basename } from "node:path";
 import { taTheme, watchTheme, themeNames, currentSetting, setTaTheme } from "./theme.mjs";
-import { setColorDepth, detectColorDepth, colorDepth, colourParams, fuzzy, connectServer, remoteName, logTo, CLIENT_LOG, SOCK, DIR, DEFAULT_CONFIG, loadConfig, keySeq, fg, bg, fit, ago, strWidth, hex } from "./common.mjs";
+import { setColorDepth, detectColorDepth, colorDepth, colourParams, fuzzy, connectServer, remoteName, logTo, CLIENT_LOG, SOCK, DIR, DEFAULT_CONFIG, loadConfig, keySeq, fg, bg, fit, ago, strWidth, hex, writeFileAtomic } from "./common.mjs";
 import { spawnSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync as fileExists } from "node:fs";
 import { compute as layoutCompute } from "./layout.mjs";
@@ -21,7 +21,7 @@ export function loadUi() {
   try { const u = JSON.parse(readFileSync(UI_FILE, "utf8")); return u && typeof u === "object" ? u : {}; } catch { return {}; }
 }
 export function saveUi(u) {
-  try { mkdirSync(DIR, { recursive: true }); writeFileSync(UI_FILE, JSON.stringify(u)); } catch { }
+  try { mkdirSync(DIR, { recursive: true }); writeFileAtomic(UI_FILE, JSON.stringify(u)); } catch { }
 }
 
 const FRAME = { J: 0x4a, O: 0x4f, I: 0x49 };

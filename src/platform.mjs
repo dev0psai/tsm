@@ -3,6 +3,7 @@
 // before on those systems.
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { createHash } from "node:crypto";
 
@@ -228,11 +229,20 @@ export async function ensureServerWith(sock, { net, start, timeout }) {
  * spawned a fresh agent for every pane, and the handoff server exited "already
  * running" (2026-12-24 10:24: all 32 agents silently restarted).
  * meta.json lives until the new server has adopted the panes; a stale one
- * (crashed handoff) is ignored after `maxAgeMs`.
+ * (crashed handoff) is ignored after `maxAgeMs`, or at once when both servers named in
+ * handoff/owner (old pid, then new pid) are gone. No fresh owner file (a handoff by a
+ * server before 0.6.0): only the age counts.
  */
 export function handoffPending(dir, { existsSync, statSync, maxAgeMs = 30_000 }) {
   const f = join(dir, "handoff", "meta.json");
-  try { return existsSync(f) && Date.now() - statSync(f).mtimeMs < maxAgeMs; } catch { return false; }
+  const fresh = (x) => { try { return existsSync(x) && Date.now() - statSync(x).mtimeMs < maxAgeMs; } catch { return false; } };
+  if (!fresh(f)) return false;
+  const o = join(dir, "handoff", "owner");
+  if (!fresh(o)) return true;
+  let pids = [];
+  try { pids = readFileSync(o, "utf8").split(/\s+/).map(Number).filter((n) => n > 0); } catch { }
+  if (!pids.length) return true;
+  return pids.some((p) => { try { process.kill(p, 0); return true; } catch (e) { return e.code === "EPERM"; } });
 }
 
 /**
