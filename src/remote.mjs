@@ -18,7 +18,7 @@
 // State (~/.tsm/remote.json, 0600): relay, hostId, hostSecret, phones {id: {name, key, added}}.
 
 import { randomBytes, createHash, createCipheriv, createDecipheriv, hkdfSync } from "node:crypto";
-import { readFileSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { writeFileAtomic } from "./atomic.mjs";
 import net from "node:net";
 import { join } from "node:path";
@@ -134,9 +134,12 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
     } catch (e) {
       // Never replace it silently: it holds the host id, the host secret and every phone's key.
       // A new identity would mean every phone has to pair again (stability run 2027-01-02).
+      // Blocked first, whether or not the copy works; an existing copy of it is enough and never removed.
+      if (unreadable) return null;
+      unreadable = file;
       const bad = `${file}.bad-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-      try { writeFileSync(bad, raw, { mode: 0o600 }); unreadable = bad; } catch { }
-      log("remote: remote.json is unreadable (" + e.message + "); kept as", bad);
+      try { writeFileSync(bad, raw, { mode: 0o600, flag: "wx" }); unreadable = bad; } catch { }
+      log("remote: remote.json is unreadable (" + e.message + "); kept as", unreadable);
       return null;
     }
   }
@@ -490,11 +493,11 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   async function pair(name = "phone") {
     if (unreadable) {
       // Restored or removed by hand since: take it as it is now, without a server restart.
-      const was = unreadable; unreadable = null; st = load();
-      if (unreadable) {
-        try { unlinkSync(unreadable); } catch { } // the same broken file: one copy is enough
-        unreadable = was;
-        throw new Error(`remote.json was unreadable and is kept as ${was}: restore it from a backup (your phones stay paired) or remove remote.json to start over with a new pairing`);
+      st = load();
+      let empty = false; try { empty = !readFileSync(file, "utf8").trim(); } catch { empty = true; }
+      if (st || empty) unreadable = null;
+      else {
+        throw new Error(`remote.json was unreadable and is kept as ${unreadable}: restore it from a backup (your phones stay paired) or remove remote.json to start over with a new pairing`);
       }
     }
     ensureIdentity();
