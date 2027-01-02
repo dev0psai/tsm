@@ -523,7 +523,7 @@ export function makeRemote({ log, sock, dir, config: config0, getConfig, version
   }
 
   /**
-   * An agent finished, needs you, or failed: a sealed note to every paired phone
+   * Agent status or a message between sessions: a sealed note to every paired phone
    * that is connected (the app shows it as a notification). Phones that are offline
    * get it from FCM when that is configured (config "fcm").
    */

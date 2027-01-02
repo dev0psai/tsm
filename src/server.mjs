@@ -1999,6 +1999,11 @@ async function api(method, a = {}, client) {
         ? `${a.fromHost && a.fromHost !== here ? a.fromHost + " " : ""}${a.fromSpace || a.fromPane}`
         : (a.fromHost || from); // old senders (before 0.5.90) only send the label
       for (const c of clients) if (c.binary) c.json({ type: "toast", title: `✉ ${fromWho} → ${to}`, body: text.length > 140 ? text.slice(0, 137) + "…" : text, kind: "info", pane: p.id });
+      // Use the window's sender and receiver labels for the paired phones too.
+      if (!p.scratch) {
+        const msg = text.length > 300 ? text.slice(0, 297) + "…" : text;
+        try { remote.notify({ kind: "message", pane: p.id, space: to, name: p.name || null, from: fromWho, msg, sessionId: p.sessionId || null }); } catch { }
+      }
       if (a.sound !== false) playSound("request", p);
       emit("pane.message", { pane_id: p.id, workspace_id: p.ws, from, text }, p);
       return { ok: true, pane: p.id, delivered: p.state === "working" ? "queued after the current turn" : "sent" };

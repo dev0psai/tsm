@@ -336,7 +336,7 @@ tsm inbox [p12 | win-pc:p16]               # what a pane received (default: this
 ```
 - The receiver gets `[message from <machine> <space> (<pane>)] <text>`, so it's clear who it came from (the pane id is there to reply to). The sender is filled in automatically.
 - The alert in the tsm window says who asks whom by space name: `✉ <sender space> → <receiver space>`, with the sender's machine first when it is another one.
-- Every tsm window shows a toast (✉ receiver ← sender); clicking it opens that pane.
+- Click the toast in any tsm window to open the receiving pane. Paired phones also get a notification with the sender, receiver and a preview of up to 300 characters, except for messages to scratch panes.
 - An agent in the middle of a turn gets the message after the turn (queued), never mid-answer.
 - Each pane keeps its last 50 messages (`tsm inbox`), also across a live restart. Event `pane.message` for `tsm events`.
 
