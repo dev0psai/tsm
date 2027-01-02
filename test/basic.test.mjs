@@ -2196,6 +2196,7 @@ test("tsm engine install/rm: downloads the add-on for this platform from its rel
     assert.match(inst.stdout, new RegExp(`installed ghostty ${ver}`));
     assert.ok(existsSyncFs(join(T, "engines", "ghostty", "index.mjs")), "unpacked into <TSM_DIR>/engines/ghostty");
     assert.match(t("engine", "ls").stdout, /  ghostty\n/);
+    assert.ok(!existsSyncFs(join(T, "s.sock")), "engine install and ls do not start a server");
     const probe = spawnSync(process.execPath, ["--input-type=module", "-e", `import { loadEngine, engineStatus, createVT } from ${JSON.stringify(pathToFileURL(join(root, "src/vt.mjs")).href)}; await loadEngine("ghostty", { dir: ${JSON.stringify(join(T, "engines"))} }); console.log(engineStatus().running, createVT({ cols: 5, rows: 2 }).engine);`], { encoding: "utf8" });
     assert.equal(probe.stdout.trim(), "ghostty ghostty-stand-in", probe.stderr);
     // A tampered download is refused and the installed one stays.
@@ -2205,6 +2206,16 @@ test("tsm engine install/rm: downloads the add-on for this platform from its rel
     assert.ok(existsSyncFs(join(T, "engines", "ghostty", "index.mjs")), "the old install is kept");
     assert.match(t("engine", "rm", "ghostty").stdout, /removed/);
     assert.ok(!existsSyncFs(join(T, "engines", "ghostty")));
+    // A server that started before the install: ls says to restart, not "not installed".
+    writeFileSync(join(rel, file + ".sha256"), `${sum()}  ${file}\n`);
+    writeFileSync(join(T, "c.json"), JSON.stringify({ autoStart: false, git: false, engine: "ghostty" }));
+    assert.equal(t("start-server").status, 0);
+    assert.match(t("engine", "ls").stdout, /! "ghostty" not used: not installed/);
+    assert.equal(t("engine", "install", "ghostty").status, 0);
+    assert.match(t("engine", "ls").stdout, /! "ghostty" was installed after the server started: tsm restart/);
+    assert.equal(t("restart").status, 0);
+    const ls = t("engine", "ls").stdout;
+    assert.match(ls, /\* ghostty  running/); assert.doesNotMatch(ls, /^!/m);
     assert.match(t("engine", "rm", "xterm").stderr, /built in/);
   } finally { t("stop", "--force"); srv.kill(); rmSync(W, { recursive: true, force: true }); }
 });

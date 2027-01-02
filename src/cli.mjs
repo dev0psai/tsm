@@ -594,7 +594,8 @@ async function main() {
     const p = await call("tsm.ping", {}, 10000);
     return console.log(was ? `tsm already running (pid ${p.pid}, ${p.panes} panes)` : `tsm started (pid ${p.pid}, ${p.panes} panes)`);
   }
-  await ensureServer();
+  // Add-on engines are files on disk: installing one must not first start a server without it.
+  if (cmd !== "engine") await ensureServer();
   switch (cmd) {
     case "attach": case "a": {
       if (!process.stdin.isTTY) throw new Error("attach needs a terminal");
@@ -1021,7 +1022,9 @@ async function main() {
         const running = (await alive()) ? (await call("tsm.ping")).engine : null;
         for (const n of engines()) console.log(`${n === want ? "*" : " "} ${n}${n === "xterm" ? "  (built in)" : ""}${running?.running === n ? "  running" : ""}`);
         for (const [n, k] of Object.entries(KNOWN_ENGINES)) if (!engines().includes(n)) console.log(`  ${n}  (not installed: tsm engine install ${n}; ${k.what})`);
-        if (running?.error) console.log(`! "${running.wanted}" not used: ${running.error}`);
+        if (running?.error) console.log(/^not installed/.test(running.error) && engines().includes(running.wanted)
+          ? `! "${running.wanted}" was installed after the server started: tsm restart to use it`
+          : `! "${running.wanted}" not used: ${running.error}`);
         console.log(`add-ons live in ${engineDir()}`);
         return;
       }
