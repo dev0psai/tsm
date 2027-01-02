@@ -71,8 +71,8 @@ Section "tsm" SEC_MAIN
   DetailPrint "Installing tsm ${VERSION} into $INSTDIR ..."
   ; The tarball and the install steps go to the installer's temp folder; packaging\setup-install.mjs
   ; installs next to the current tsm (pinned dependencies, no dependency scripts but node-pty's),
-  ; checks it and swaps it in. A running tsm holds node-pty's conpty.node open, so the swap fails and
-  ; the current version stays: tsm update stops the server first, a manual run asks to.
+  ; checks it and swaps it in. It refuses (exit 3) while a tsm server runs from this folder:
+  ; tsm update stops the server first, a manual run asks to.
   InitPluginsDir
   SetOutPath "$PLUGINSDIR\tsm\src"
   File "src\update.mjs"

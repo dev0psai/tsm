@@ -2766,7 +2766,7 @@ async function updateWindows(a = {}) {
     tgz = r.deferred.tgz; to = r.to; prefixes = r.deferred.prefixes;
   } else {
     if (!existsSync(tgz)) throw new Error(`no such file: ${tgz}`);
-    to ||= (/tsm-(\d+\.\d+\.\d+[^/\\]*)\.tgz$/.exec(tgz) || [])[1] || "the file's version";
+    to = UPDATE.tarballVersion(tgz); // from its package.json, and a wrong file is refused while the server still runs
     const local = join(TSM_DIR, `update-${Date.now()}.tgz`);
     copyFileSync(tgz, local); tgz = local;
   }
