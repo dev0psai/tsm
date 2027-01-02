@@ -23,6 +23,7 @@
     "native/bin",
     "README.md",
     "docs/herdr-parity.md",
+    "docs/COMPATIBILITY.md",
     "scripts/postinstall.mjs",
     "scripts/windows-app.ps1",
     "assets/tsm.ico",
